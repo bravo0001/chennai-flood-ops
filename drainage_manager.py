@@ -54,7 +54,7 @@ class ManholeManager:
         return None
 
     def load_incidents(self):
-        if os.path.exists(INCIDENTS_FILE):
+        if os.path.exists(INCIDENTS_FILE) and os.path.getsize(INCIDENTS_FILE) > 0:
             try:
                 with open(INCIDENTS_FILE, "r", encoding="utf-8") as f:
                     self.incidents = json.load(f)

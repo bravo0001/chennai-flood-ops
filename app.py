@@ -58,6 +58,19 @@ def _ensure_gzipped_roads_cache():
     os.replace(tmp_path, ROADS_GZ_PATH)
 
 
+def safe_load_geojson(filepath: str, default_features: list = None):
+    """Safely loads a GeoJSON file; falls back to default structure if empty or missing."""
+    default = {"type": "FeatureCollection", "features": default_features or []}
+    if os.path.exists(filepath) and os.path.getsize(filepath) > 0:
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"Warning: Failed to parse {filepath}: {e}. Using fallback.")
+            return default
+    print(f"Warning: {filepath} is missing or 0 bytes. Using fallback.")
+    return default
+
 print("Initializing Chennai Geo-Data into Memory...")
 with open(ROADS_GEOJSON_PATH, "r", encoding="utf-8") as f:
     roads_data = json.load(f)
