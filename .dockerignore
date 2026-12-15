@@ -1,0 +1,11 @@
+.git
+.github
+.venv
+__pycache__
+*.pyc
+*.pyo
+cache
+legacy_scripts_and_data
+screenshots
+README.md
+read.me

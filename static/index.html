@@ -1,163 +1,319 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Chennai Flood Ops & Smart Emergency Routing</title>
-  
+  <title>FloodForge — Citizen Safe Map &amp; Travel Alerts</title>
+  <link rel="icon" type="image/png" href="/img/floodforge-logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap"
+    rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.css" />
+  <link rel="stylesheet" href="/style.css?v=20261216g" />
 </head>
+
 <body>
 
-  <div id="map"></div>
+  <div id="map" aria-label="FloodForge Citizen Safe Map"></div>
 
-  <!-- Left Sidebar Controls -->
-  <div class="sim-panel">
-    <h2>Chennai Flood Model Controls</h2>
-    
-    <div class="control-group">
-      <label>Rainfall Intensity: <span id="val-rain">25 mm/hr</span></label>
-      <input type="range" id="input-rain" min="5" max="150" value="25" step="5" />
-    </div>
+  <!-- Subtle Initial Load Indicator -->
+  <div id="loading-skeleton" class="loading-pill">
+    <span class="pulse-dot"></span> Checking local roads &amp; hospitals near you...
+  </div>
 
-    <div class="control-group">
-      <label>Storm Duration: <span id="val-duration">60 min</span></label>
-      <input type="range" id="input-duration" min="10" max="180" value="60" step="5" />
-    </div>
+  <!-- Clean Top Navigation Bar (Single Switcher + Plain Status) -->
+  <header class="tactical-header">
+    <div class="header-left">
+      <img src="/img/floodforge-logo.png" alt="FloodForge logo" class="brand-logo" width="36" height="36" />
+      <div class="brand-text">
+        <strong>FloodForge</strong>
+        <span>Safe Travel &amp; Flood Alerts</span>
+      </div>
 
-    <div class="control-group">
-      <label>Drainage Pipe Silt / Clog Factor:</label>
-      <select id="input-drainage">
-        <option value="1.0">Clean Pipes (100% Flow)</option>
-        <option value="0.5" selected>Partially Choked (50% Silt Deposition)</option>
-        <option value="0.15">Severely Blocked (15% Flow)</option>
+      <label for="select-city" class="sr-only">City</label>
+      <select id="select-city" class="city-select" title="Select City">
+        <option value="chennai" selected>📍 Chennai</option>
+        <option value="indore">📍 Indore</option>
       </select>
     </div>
 
-    <button class="btn-primary" id="btn-run" onclick="triggerSimulation()">Run Simulation</button>
-
-    <!-- Emergency Safe Navigation Panel -->
-    <div class="nav-box">
-      <h3>Emergency Navigation (A* Backend)</h3>
-      
-      <div class="search-row">
-        <input type="text" id="input-start" class="search-input" placeholder="Your Location (e.g. T. Nagar)..." autocomplete="off" />
-        <div id="results-start" class="search-dropdown"></div>
-      </div>
-
-      <div class="search-row">
-        <input type="text" id="input-end" class="search-input" placeholder="Destination (e.g. Apollo Hospital)..." autocomplete="off" />
-        <div id="results-end" class="search-dropdown"></div>
-      </div>
-
-      <div class="nav-actions">
-        <button class="btn-route" onclick="requestSafeRoute()">Find Safest Route</button>
-        <button class="btn-secondary" onclick="clearNavigation()">Clear</button>
-      </div>
-
-      <div id="route-summary"></div>
+    <!-- Single Plain-English Area Status Badge -->
+    <div id="citizen-area-status" class="area-status-pill" data-level="GREEN" role="status" aria-live="polite">
+      <span class="area-status-dot"></span>
+      <span id="area-status-text">Area Status: Mostly Clear • Checking forecast...</span>
     </div>
 
-    <!-- Municipal Manhole Complaint Box (Embedded & Hidden By Default) -->
-    <div id="manhole-incident-card" class="mh-incident-panel" style="display:none;">
-      <div class="mh-card-header">
-        <div>
-          <strong id="card-mh-id" style="color:#eab308; font-size:12px;">GCC-MH-XXXX</strong>
-          <div id="card-mh-street" style="color:#94a3b8; font-size:10px;">Street Location</div>
-        </div>
-        <button class="btn-close-mh" onclick="closeManholeCard()">✕</button>
+    <!-- Right Utility Bar: Single Portal Switcher + Tour + Theme -->
+    <div class="header-right">
+      <div class="portal-switch" role="navigation" aria-label="Portal Switcher">
+        <span class="portal-pill portal-active">Citizen Map</span>
+        <a href="/admin" class="portal-pill portal-link" title="Open Municipal Admin Command Center">Municipal Admin</a>
       </div>
-
-      <div id="card-status-badge" style="margin: 6px 0;"></div>
-
-      <!-- Action 1: Citizen Blockage Report Form -->
-      <div id="card-report-form">
-        <textarea id="card-notes" placeholder="Describe blockage (e.g. polythene & silt deposition)..." class="mh-textarea"></textarea>
-        <input type="file" id="card-file-input" accept="image/*" class="mh-file-input" />
-        <button class="btn-mh-report" onclick="submitManholeReport()">🚨 Raise Blockage Alert to GCC</button>
-      </div>
-
-      <!-- Action 2: GCC Resolution Panel -->
-      <div id="card-view-details" style="display:none;">
-        <div id="card-view-notes" class="mh-notes-box"></div>
-        <div id="card-view-img" style="text-align:center; margin-top:6px;"></div>
-        <button class="btn-mh-resolve" onclick="resolveCurrentManhole()">✅ Mark Cleared (GCC Resolution)</button>
-      </div>
+      <button type="button" id="btn-interactive-tour" class="tour-btn" title="Interactive Product Tour">? Tour</button>
+      <button type="button" id="btn-theme-toggle" class="theme-btn" title="Toggle Light / Dark Mode"
+        aria-label="Toggle Light or Dark Mode">🌙</button>
     </div>
+  </header>
 
-    <div class="legend">
-      <strong>Routing & Drainage Legend:</strong>
-      <div class="legend-item"><div class="legend-color" style="background: #00e5ff; height: 4px;"></div> <b>Flood-Safe Route</b> (Solid Light Blue)</div>
-      <div class="legend-item"><div class="legend-color" style="border-top: 2px dashed #ff4757; height: 0; background: transparent;"></div> <b>Normal Route</b> (--- Dashed Line)</div>
-      <div class="legend-item"><div class="legend-color" style="background: #eab308; border-radius:50%; width:8px; height:8px;"></div> <b>Municipal Inlets</b> (Yellow = Operational)</div>
-      <div class="legend-item"><div class="legend-color" style="background: #ef4444;"></div> Severe Flooding (&gt; 7 cm)</div>
-      <div class="legend-item"><div class="legend-color" style="background: #f59e0b;"></div> Waterlogging (1.5 - 7 cm)</div>
-      <div class="legend-item"><div class="legend-color" style="background: #22c55e;"></div> Clear & Safe (&lt; 1.5 cm)</div>
-    </div>
-  </div>
-
-  <!-- Right Floating Real-Time Weather Card -->
-  <div class="weather-card">
-    <div class="weather-header">
-      <div>
-        <strong style="font-size:14px; color:#fff;">Chennai</strong>
-        <div style="font-size:10px; color:#94a3b8;">Tamil Nadu, India</div>
+  <!-- Compact Floating Map Layers Pill (Top-Right of Map Canvas) -->
+  <div class="layers-fab-wrap" id="layers-fab-wrap">
+    <button type="button" id="btn-map-layers" class="layers-fab-btn" aria-expanded="false"
+      aria-controls="map-layers-popover" title="Show or hide map overlays">
+      🗂️ Layers
+    </button>
+    <div id="map-layers-popover" class="layers-popover" role="group" aria-label="Map Layers" hidden>
+      <div class="layers-popover-head">
+        <strong>Map Layers</strong>
+        <button type="button" id="btn-close-layers" class="icon-btn" aria-label="Close Layers">✕</button>
       </div>
-      <div style="text-align:right;">
-        <span class="live-dot"></span> <span id="wt-time" style="font-size:10px; color:#38bdf8;">Syncing...</span>
-      </div>
-    </div>
-
-    <div class="weather-main">
-      <div style="font-size:28px; font-weight:700; color:#fff;" id="wt-temp">--°C</div>
-      <div style="font-size:11px; color:#cbd5e1; margin-top:6px;" id="wt-condition">Checking radar...</div>
-    </div>
-
-    <div class="weather-grid">
-      <div class="wt-item">
-        <span>💧 Rain Rate</span>
-        <b id="wt-rain">0.0 mm/hr</b>
-      </div>
-      <div class="wt-item">
-        <span>💨 Wind Speed</span>
-        <b id="wt-wind">-- km/h</b>
-      </div>
-      <div class="wt-item">
-        <span>🧭 Direction</span>
-        <b id="wt-dir">--</b>
-      </div>
-      <div class="wt-item">
-        <span>🌡️ Humidity</span>
-        <b id="wt-humidity">--%</b>
-      </div>
-    </div>
-
-    <div class="live-toggle-box">
-      <label style="font-size:11px; color:#38bdf8; display:flex; align-items:center; gap:6px; cursor:pointer;">
-        <input type="checkbox" id="check-live-sync" onchange="toggleLiveSync(this.checked)">
-        <b>Auto-Sync Live Weather to Simulation</b>
+      <label class="layer-toggle-row">
+        <span><i class="swatch" style="background:#F59E0B;"></i> Flooded Roads</span>
+        <input type="checkbox" data-layer-toggle="roads" checked />
+      </label>
+      <label class="layer-toggle-row">
+        <span><i class="swatch" style="background:#0D9488;"></i> Nearby Drains &amp; Manholes</span>
+        <input type="checkbox" data-layer-toggle="manholes" checked />
+      </label>
+      <label class="layer-toggle-row">
+        <span><i class="swatch" style="background:#10B981;"></i> Hospitals &amp; Shelters</span>
+        <input type="checkbox" data-layer-toggle="hospitals" checked />
+      </label>
+      <label class="layer-toggle-row">
+        <span><i class="swatch" style="background:#60A5FA;"></i> Live Rain Clouds</span>
+        <input type="checkbox" data-layer-toggle="nowcast" checked />
       </label>
     </div>
   </div>
 
-  <!-- Bottom Right Telemetry Audit HUD -->
-  <div class="dashboard" id="street-dashboard">
-    <h3>Street Telemetry & Hydraulic Audit</h3>
-    <div class="metric-row"><span class="metric-label">Street Name:</span><span class="metric-value" id="disp-name">Hover over road</span></div>
-    <div class="metric-row"><span class="metric-label">Sea Level Elev:</span><span class="metric-value" id="disp-elev">-- m MSL</span></div>
-    <div class="metric-row"><span class="metric-label">Water Flow:</span><span class="metric-value" id="disp-dir">--</span></div>
-    <div class="metric-row"><span class="metric-label">Surface Material:</span><span class="metric-value" id="disp-surface">--</span></div>
-    <div class="metric-row"><span class="metric-label">Inlet Intake:</span><span class="metric-value" id="disp-capacity">-- L/sec</span></div>
-    <div class="metric-row"><span class="metric-label">Water Depth:</span><span class="metric-value" id="disp-depth">-- cm</span></div>
-    <div class="metric-row"><span class="metric-label">Est. Clearance Time:</span><span class="metric-value" id="disp-clearance" style="color:#38bdf8;">-- mins</span></div>
-    <div class="metric-row" style="margin-top: 5px;"><span class="metric-label">Status:</span><span id="disp-status">--</span></div>
+  <!-- Calm Google-Maps Style Left Card (340px) -->
+  <aside class="left-dock" id="left-command-dock" aria-label="Safe Travel Controls">
+    <button type="button" id="btn-edge-left-dock" class="edge-handle edge-right"
+      aria-label="Collapse or Expand Travel Panel" aria-expanded="true" title="Collapse / Expand">‹</button>
+
+    <div class="dock-scroll">
+      <!-- 1. Your Location & Safety Status -->
+      <section class="dock-card" id="citizen-zone-card">
+        <div class="card-title-row">
+          <h3>📍 Your Location &amp; Safety</h3>
+          <button type="button" id="btn-recenter-zone" class="pill-btn" title="Detect my current GPS location">
+            Use My Location
+          </button>
+        </div>
+        <label for="select-locality" class="sr-only">Choose Neighborhood</label>
+        <select id="select-locality" class="tac-input locality-select">
+          <option value="13.0418,80.2341" selected>T. Nagar, Chennai</option>
+          <option value="13.0850,80.2101">Anna Nagar, Chennai</option>
+          <option value="13.0067,80.2206">Guindy, Chennai</option>
+          <option value="13.0827,80.2707">Chennai Central</option>
+          <option value="13.0012,80.2565">Adyar, Chennai</option>
+          <option value="12.9815,80.2180">Velachery, Chennai</option>
+        </select>
+        <p id="citizen-safety-summary" class="safety-summary">
+          Roads around you are passable. No severe flooding within 2 km.
+        </p>
+      </section>
+
+      <!-- 2. Find a Safe Route -->
+      <section class="dock-card" id="routing-widget-card">
+        <div class="card-title-row">
+          <h3>🧭 Find a Safe Route</h3>
+          <button type="button" id="btn-clear-route" class="text-link-btn" hidden>Clear</button>
+        </div>
+
+        <div class="input-row">
+          <input type="text" id="input-start" class="tac-input" placeholder="Start Location (neighborhood or street)..."
+            autocomplete="off" />
+          <button type="button" id="btn-pick-start" class="sq-btn" title="Tap map to set Start Location">📍 Pick</button>
+          <div id="results-start" class="search-dropdown"></div>
+        </div>
+
+        <div class="input-row">
+          <input type="text" id="input-end" class="tac-input" placeholder="Where to? (Hospital, Shelter, or Street)"
+            autocomplete="off" />
+          <button type="button" id="btn-pick-end" class="sq-btn" title="Tap map to set Destination">🏁 Pick</button>
+          <div id="results-end" class="search-dropdown"></div>
+        </div>
+
+        <div id="map-pick-banner" class="pick-banner" hidden></div>
+
+        <button type="button" id="btn-nearest-hospital" class="hosp-quick-btn">
+          🏥 Route to Nearest Safe Hospital
+        </button>
+
+        <button type="button" id="btn-find-route" class="btn-primary btn-full">
+          Get Safe Directions
+        </button>
+
+        <div id="avoid-streets-bar" class="avoid-bar" hidden></div>
+
+        <div id="route-summary" class="route-summary" hidden></div>
+
+        <div id="route-layer-toggles" class="route-toggles" hidden>
+          <label><input type="checkbox" id="chk-show-safe" checked /> <span class="lbl-safe">━ Safe Route</span></label>
+          <label><input type="checkbox" id="chk-show-normal" checked /> <span class="lbl-std">--- Regular Route</span></label>
+        </div>
+      </section>
+
+      <!-- 3. Nearby Open Hospitals (Top 5 within 2 km) -->
+      <section class="dock-card" id="citizen-hospitals-card">
+        <div class="card-title-row">
+          <h3>🏥 Nearby Open Hospitals</h3>
+          <span class="sub-muted" id="nearby-hosp-count">Within 2 km</span>
+        </div>
+        <ul id="list-nearby-hospitals" class="nearby-hosp-list">
+          <li class="empty-msg">Finding open hospitals near you...</li>
+        </ul>
+      </section>
+    </div>
+
+    <!-- Prominent Bottom Report CTA -->
+    <div class="dock-footer">
+      <button type="button" id="btn-open-report-modal" class="report-cta-btn">
+        + Report Flooding or Blocked Drain
+      </button>
+    </div>
+  </aside>
+
+  <!-- Plain-Language Street Card (Hidden until user taps a street) -->
+  <section id="street-card" class="street-card" aria-label="Street Condition Details" hidden>
+    <div class="street-card-head">
+      <div>
+        <h3 id="disp-name">Street Name</h3>
+        <span id="disp-status" class="status-badge drained">Safe to Drive</span>
+      </div>
+      <button type="button" id="btn-close-street-card" class="icon-btn" aria-label="Close Street Card">✕</button>
+    </div>
+
+    <div class="street-card-rows">
+      <div class="sc-row">
+        <span>Water on Road</span>
+        <strong id="disp-depth">Dry (Safe for Cars)</strong>
+      </div>
+      <div class="sc-row">
+        <span>Next 2 Hours</span>
+        <strong id="disp-forecast">Expected to stay clear</strong>
+      </div>
+    </div>
+
+    <div class="street-card-actions">
+      <button type="button" id="btn-avoid-street" class="btn-avoid">Avoid This Street in Route</button>
+      <button type="button" id="btn-audit-streetview" class="btn-sv-mini" title="Look at 360° Street View">360° View</button>
+    </div>
+  </section>
+
+  <!-- Simple 3-Step Citizen Flood / Drain Report Modal -->
+  <div id="citizen-report-backdrop" class="modal-backdrop" hidden>
+    <section id="citizen-report-modal" class="report-modal" role="dialog" aria-modal="true"
+      aria-labelledby="report-modal-title">
+      <div class="report-modal-head">
+        <div>
+          <h3 id="report-modal-title">Report Flooding or Blocked Drain</h3>
+          <p class="report-sub">Helps neighbors detour safely and alerts Greater Chennai Corporation.</p>
+        </div>
+        <button type="button" id="btn-close-report-modal" class="icon-btn" aria-label="Close Report Form">✕</button>
+      </div>
+
+      <!-- Step 1: Pick Issue -->
+      <div class="report-step">
+        <span class="step-badge">1</span>
+        <div class="step-body">
+          <label class="step-label">What is happening here?</label>
+          <div class="issue-pills" id="report-issue-pills" role="radiogroup" aria-label="Issue Type">
+            <button type="button" class="issue-pill active" data-issue="Waterlogging on Street">Waterlogging</button>
+            <button type="button" class="issue-pill" data-issue="Blocked / Overflowing Drain">Blocked Drain</button>
+            <button type="button" class="issue-pill" data-issue="Open / Damaged Manhole">Open Manhole</button>
+            <button type="button" class="issue-pill" data-issue="Sewer / Drain Backflow">Overflow</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Step 2: Spot & Optional Photo -->
+      <div class="report-step">
+        <span class="step-badge">2</span>
+        <div class="step-body">
+          <label class="step-label">Location &amp; Optional Photo</label>
+          <div class="report-loc-row">
+            <span id="report-loc-label" class="report-loc-pill">Near T. Nagar, Chennai</span>
+            <button type="button" id="btn-report-pick-map" class="text-link-btn">Change Spot on Map</button>
+          </div>
+          <textarea id="report-notes" class="tac-input" rows="2"
+            placeholder="Optional landmark or water level note (e.g. knee-deep near bus stop)..."></textarea>
+          <input type="file" id="report-file-input" accept="image/*" class="file-input" />
+        </div>
+      </div>
+
+      <!-- Step 3: Submit -->
+      <div class="report-step">
+        <span class="step-badge">3</span>
+        <div class="step-body">
+          <button type="button" id="btn-submit-citizen-report" class="btn-danger-full">
+            Submit Report to City Team
+          </button>
+        </div>
+      </div>
+    </section>
   </div>
+
+  <!-- Simple Bottom Forecast Bar & Clean Map Style Switcher -->
+  <div class="bottom-timeline-bar">
+    <div class="bottom-unified-dock">
+      <div class="timeline-card">
+        <div class="tl-top">
+          <button type="button" id="btn-timeline-play" class="play-btn">▶ Play</button>
+          <span class="tl-title">Rain &amp; Flood Forecast: <b id="timeline-active-label">Right Now</b></span>
+          <span id="timeline-rain-badge" class="tl-rain-pill">Clear</span>
+        </div>
+        <input type="range" id="timeline-slider" min="0" max="4" value="0" step="1"
+          aria-label="Rain and Flood Forecast Time" />
+        <div class="tl-ticks">
+          <button type="button" class="timeline-tick active" data-step-idx="0">Now</button>
+          <button type="button" class="timeline-tick" data-step-idx="1">In 30m</button>
+          <button type="button" class="timeline-tick" data-step-idx="2">In 1 hr</button>
+          <button type="button" class="timeline-tick" data-step-idx="3">In 2 hrs</button>
+          <button type="button" class="timeline-tick" data-step-idx="4">In 3 hrs</button>
+        </div>
+      </div>
+
+      <div class="basemap-dock" role="group" aria-label="Map Style">
+        <button type="button" class="bm-btn active" data-bm="roadmap" title="Standard Map View">Real Map</button>
+        <button type="button" class="bm-btn" data-bm="hybrid" title="Satellite View">Satellite</button>
+        <span class="bm-sep" aria-hidden="true"></span>
+        <button type="button" id="btn-street-view" class="sv-toggle-btn" aria-pressed="false"
+          title="Tap any street to inspect 360° Street View">🚶 Street View</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 360° Interactive Street View Modal -->
+  <section id="streetview-modal" class="sv-modal" aria-label="360° Street View" hidden>
+    <div class="sv-header">
+      <div class="sv-title">
+        <span>🚶 Street View 360°</span>
+        <small id="sv-location-label">Chennai Street</small>
+      </div>
+      <div class="sv-actions">
+        <a id="sv-external-link" href="https://www.google.com/maps" target="_blank" rel="noopener noreferrer"
+          class="sv-ext-btn">Open Google Maps ↗</a>
+        <button type="button" id="btn-close-sv" class="icon-btn" aria-label="Close Street View">✕</button>
+      </div>
+    </div>
+    <iframe id="sv-iframe" title="Google Street View 360 Panorama" loading="lazy"
+      referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
+  </section>
+
+  <div id="toast-banner" class="toast-banner" role="status" aria-live="polite" hidden></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
-  <script src="main.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.js.iife.js"></script>
+  <script src="/js/cloudCanvasLayer.js?v=20261216f"></script>
+  <script type="module" src="/js/app.js?v=20261216f"></script>
 </body>
+
 </html>

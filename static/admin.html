@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FloodForge — Municipal Command Center</title>
+  <link rel="icon" type="image/png" href="/img/floodforge-logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.css" />
+  <link rel="stylesheet" href="/admin.css?v=20261216h" />
+</head>
+<body>
+  <div id="admin-map" aria-label="FloodForge Municipal Command Map"></div>
+
+  <!-- Solid 52px Executive Top Header -->
+  <header class="cmd-header">
+    <div class="cmd-brand">
+      <img src="/img/floodforge-logo.png" alt="FloodForge logo" class="brand-logo" width="36" height="36" />
+      <div>
+        <strong>FloodForge</strong>
+        <span class="brand-sub">Municipal Command Center</span>
+      </div>
+    </div>
+
+    <!-- Center Live Telemetry Summary & Critical Alert Quick-Jump -->
+    <div class="cmd-telemetry-bar">
+      <div class="hdr-stat-pill" title="Calibrated Live Rainfall Intensity">
+        <span class="pulse-dot"></span>
+        <span class="mono" id="hdr-adm-rain">-- mm/hr</span>
+      </div>
+      <div class="hdr-stat-pill" title="Fused ISRO MOSDAC + Open-Meteo Wind Vector">
+        <span class="mono" id="hdr-adm-wind">-- km/h --</span>
+      </div>
+      <div class="hdr-stat-pill hdr-stat-warn" title="Active Flooded Road Corridors (&gt;7cm)">
+        <span class="mono" id="hdr-adm-flooded">0 High-Risk</span>
+      </div>
+      <span class="hdr-imd-pill mono" id="hdr-adm-imd" data-level="GREEN" title="Official RMC Chennai Bulletin">RMC --</span>
+      <button type="button" id="btn-next-alert" class="alert-jump-btn" title="Fly to highest-priority flooded road or citizen alert">🚨 Next Critical Alert</button>
+    </div>
+
+    <div class="header-right">
+      <div class="portal-switch" role="navigation" aria-label="Portal Switcher">
+        <a href="/" class="portal-pill portal-link" title="Switch to Citizen Safe Map">User Map</a>
+        <span class="portal-pill portal-active">Admin Panel</span>
+      </div>
+      <button type="button" id="btn-interactive-tour" class="tour-btn" title="Start Interactive Feature Walkthrough">? Interactive Tour</button>
+      <button type="button" id="btn-theme-toggle" class="theme-toggle-btn" title="Toggle Light / Dark UI Theme" aria-label="Toggle Light or Dark Theme">◐</button>
+    </div>
+  </header>
+
+  <!-- Left 320px Collapsible Operational Command Sidebar -->
+  <aside class="admin-drawer" id="admin-drawer" aria-label="FloodForge Operational Sidebar">
+    <button type="button" id="btn-edge-drawer" class="edge-handle" aria-label="Collapse or Expand Sidebar" aria-expanded="true" title="Collapse / Expand Sidebar">‹</button>
+
+    <!-- Search Omnibox -->
+    <search class="omnibox-wrap">
+      <div class="omnibox">
+        <span class="search-glyph" aria-hidden="true">⌕</span>
+        <input type="search" id="admin-search" placeholder="Search street, locality, or GCC-MH-ID..." autocomplete="off" />
+        <button type="button" id="btn-clear-search" class="clear-search" hidden aria-label="Clear search">✕</button>
+      </div>
+      <div id="admin-search-results" class="omnibox-dropdown" hidden></div>
+    </search>
+
+    <!-- 4-Column Live Telemetry KPI Strip -->
+    <div class="kpi-grid">
+      <div class="kpi-card" title="Monitored Road Corridors">
+        <span class="kpi-val mono" id="kpi-corridors">74,425</span>
+        <span class="kpi-lbl">Corridors</span>
+      </div>
+      <button type="button" class="kpi-card kpi-crimson" data-kpi-tab="alerts" title="Jump to Flooded Streets">
+        <span class="kpi-val mono" id="kpi-flooded">0</span>
+        <span class="kpi-lbl">Flooded</span>
+      </button>
+      <button type="button" class="kpi-card kpi-amber" data-kpi-tab="alerts" title="Blocked Manholes">
+        <span class="kpi-val mono" id="kpi-blocked">0</span>
+        <span class="kpi-lbl">Blocked</span>
+      </button>
+      <button type="button" class="kpi-card kpi-cyan" data-kpi-tab="alerts" title="Active Citizen Reports">
+        <span class="kpi-val mono" id="kpi-reports">0</span>
+        <span class="kpi-lbl">Reports</span>
+      </button>
+    </div>
+
+    <!-- Clean Underline Operational Tabs -->
+    <nav class="tab-bar" role="tablist" aria-label="Command Sections">
+      <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="sim">Simulation</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="alerts">Alerts</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="dispatch">Dispatch A*</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="layers">Layers</button>
+    </nav>
+
+    <div class="tab-content">
+      <!-- 1. Hydrological Simulation Controls -->
+      <section class="tab-panel active" id="panel-sim">
+        <div class="sim-sync-row">
+          <span class="section-title" style="margin:0;">Hydrological Overrides</span>
+          <label class="sync-toggle">
+            <input type="checkbox" id="adm-live-sync" checked />
+            <span>Auto-Sync Live Weather</span>
+          </label>
+        </div>
+
+        <div class="slider-group">
+          <label>Rainfall Intensity <b class="mono" id="adm-val-rain">25 mm/hr</b></label>
+          <input type="range" id="adm-input-rain" min="5" max="150" value="25" step="5" />
+        </div>
+        <div class="slider-group">
+          <label>Storm Duration <b class="mono" id="adm-val-duration">60 min</b></label>
+          <input type="range" id="adm-input-duration" min="10" max="180" value="60" step="5" />
+        </div>
+        <div class="slider-group">
+          <label>Drainage Silt / Choke <b class="mono" id="adm-val-silt">50%</b></label>
+          <input type="range" id="adm-input-silt" min="0" max="100" value="50" step="5" />
+        </div>
+
+        <div class="cal-box" id="adm-cal-note">
+          Synced with ISRO MOSDAC + Open-Meteo + RMC Chennai calibration.
+        </div>
+
+        <!-- 0-180 min Rainfall vs. Drain Capacity & Road Depth Chart -->
+        <section class="coupling-chart-card" id="coupling-chart-card" aria-label="0 to 180 minute Drainage Coupling Curve">
+          <div class="coupling-head">
+            <strong>0–180m Drainage Coupling Curve</strong>
+            <span class="coupling-cap-badge mono" id="coupling-cap-badge">Cap: -- mm/hr</span>
+          </div>
+          <div class="coupling-sub-row">
+            <span id="coupling-corridor-lbl">Focus: City Critical Corridor</span>
+            <button type="button" id="btn-coupling-reset" class="coupling-reset-btn" hidden title="Reset to City Critical Corridor">Reset</button>
+          </div>
+          <div class="coupling-canvas-wrap">
+            <canvas id="coupling-chart-canvas"></canvas>
+            <div id="coupling-chart-tooltip" class="coupling-tooltip mono" hidden></div>
+          </div>
+          <div class="coupling-legend">
+            <span><i class="lg-bar"></i>Rain (mm/h)</span>
+            <span><i class="lg-cap"></i>Drain Cap</span>
+            <span><i class="lg-depth"></i>Depth (cm)</span>
+          </div>
+        </section>
+      </section>
+
+      <!-- 2. Live Alert Triage & Citizen Reports Feed -->
+      <section class="tab-panel" id="panel-alerts" hidden>
+        <h2 class="section-title">Citizen Reports &amp; Chokes <span class="mono" id="count-reports">0</span></h2>
+        <ul class="entity-list" id="list-citizen-reports"></ul>
+
+        <h2 class="section-title" style="margin-top:12px;">Severe Flooded Streets <span class="mono" id="count-flooded-list">0</span></h2>
+        <ul class="entity-list" id="list-flooded-streets"></ul>
+      </section>
+
+      <!-- 3. Emergency Dispatch A* Router -->
+      <section class="tab-panel" id="panel-dispatch" hidden>
+        <div class="field-group">
+          <label for="adm-vehicle-profile">Vehicle Profile</label>
+          <select id="adm-vehicle-profile" class="tac-select">
+            <option value="ambulance" selected>🚑 Ambulance (Max 7 cm clearance)</option>
+            <option value="rescue_truck">🚒 Rescue Truck (Max 15 cm clearance)</option>
+            <option value="passenger_car">🚗 Passenger Car (Max 4 cm clearance)</option>
+          </select>
+        </div>
+
+        <div class="input-row">
+          <input type="text" id="adm-route-start" class="tac-input" placeholder="Dispatch Origin..." autocomplete="off" />
+          <button type="button" id="btn-adm-pick-start" class="sq-btn" title="Click map to set Origin">🎯</button>
+          <div id="adm-drop-start" class="omnibox-dropdown" hidden></div>
+        </div>
+
+        <div class="input-row">
+          <input type="text" id="adm-route-end" class="tac-input" placeholder="Emergency Destination..." autocomplete="off" />
+          <button type="button" id="btn-adm-pick-end" class="sq-btn" title="Click map to set Destination">🏁</button>
+          <div id="adm-drop-end" class="omnibox-dropdown" hidden></div>
+        </div>
+
+        <div id="adm-pick-banner" class="pick-banner" hidden></div>
+
+        <div class="btn-row">
+          <button type="button" id="btn-adm-dispatch" class="btn-primary">Compute Safe Dispatch</button>
+          <button type="button" id="btn-adm-clear-route" class="btn-ghost">Clear</button>
+        </div>
+
+        <div id="adm-route-summary" class="route-summary" hidden></div>
+      </section>
+
+      <!-- 4. Map Layers -->
+      <section class="tab-panel" id="panel-layers" hidden>
+        <h2 class="section-title">Telemetry &amp; Map Layers</h2>
+        <div class="layer-switches">
+          <label class="switch-row"><input type="checkbox" id="lyr-roads" checked /> <span>Flood-Risk Corridors (74,425)</span></label>
+          <label class="switch-row"><input type="checkbox" id="lyr-manholes" checked /> <span>Municipal Manholes (223k+)</span></label>
+          <label class="switch-row"><input type="checkbox" id="lyr-hospitals" checked /> <span>Healthcare Facilities (1,224)</span></label>
+          <label class="switch-row"><input type="checkbox" id="lyr-nowcast" checked /> <span>MOSDAC + Wind Nowcast</span></label>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <!-- Bottom-Center Unified Nowcast Timeline Scrubber + Base Map Switcher -->
+  <div class="bottom-timeline-bar">
+    <div class="bottom-unified-dock">
+      <div class="timeline-card">
+        <div class="tl-top">
+          <button type="button" id="btn-adm-tl-play" class="play-btn">▶ Play</button>
+          <span class="tl-title">Nowcast: <b class="mono" id="adm-tl-label">Now (0m)</b></span>
+          <span id="adm-tl-rain" class="tl-rain-pill mono">-- mm/hr</span>
+        </div>
+        <input type="range" id="adm-tl-slider" min="0" max="6" value="0" step="1" aria-label="Nowcast Timeline Horizon" />
+        <div class="tl-ticks" id="adm-tl-ticks">
+          <button type="button" class="timeline-tick mono active" data-step-idx="0">0m</button>
+          <button type="button" class="timeline-tick mono" data-step-idx="1">+15m</button>
+          <button type="button" class="timeline-tick mono" data-step-idx="2">+30m</button>
+          <button type="button" class="timeline-tick mono" data-step-idx="3">+60m</button>
+          <button type="button" class="timeline-tick mono" data-step-idx="4">+90m</button>
+          <button type="button" class="timeline-tick mono" data-step-idx="5">+120m</button>
+          <button type="button" class="timeline-tick mono" data-step-idx="6">+180m</button>
+        </div>
+      </div>
+
+      <div class="basemap-dock" role="group" aria-label="Base Map Style Switcher">
+        <button type="button" class="bm-btn active" data-bm="roadmap">Real Map</button>
+        <button type="button" class="bm-btn" data-bm="hybrid">Satellite</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom-Right Anchor: Zoom Controls cleanly stacked 12px above Inspector -->
+  <div class="admin-road-card" id="admin-road-card">
+    <div class="road-card-head">
+      <strong id="insp-title">Street &amp; Manhole Inspector</strong>
+      <span id="adm-road-elev" class="elev-pill mono">-- m MSL</span>
+    </div>
+    <div id="adm-road-name" class="road-card-title">Hover or click any corridor or inlet</div>
+    <div id="adm-road-meta" class="road-card-meta mono">Pipe: -- · Depth: -- cm</div>
+    <div id="adm-mh-actions" class="insp-actions" hidden>
+      <button type="button" id="btn-insp-verify" class="mini-btn mini-btn-amber">Verify Choke</button>
+      <button type="button" id="btn-insp-clear" class="mini-btn mini-btn-green">Mark Cleared</button>
+    </div>
+    <div class="adm-legend-strip">
+      <span><i style="background:#10B981;"></i>Clear (14+)</span>
+      <span><i style="background:#D97706;"></i>Caution</span>
+      <span><i style="background:#DC2626;"></i>Flooded</span>
+    </div>
+  </div>
+
+  <div id="admin-toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.js.iife.js"></script>
+  <script src="/js/cloudCanvasLayer.js?v=20261216f"></script>
+  <script src="/admin.js?v=20261216h"></script>
+  <script type="module">
+    import { initFloodForgeTour } from '/js/tourController.js?v=20261216a';
+    initFloodForgeTour({ portal: 'admin' });
+  </script>
+</body>
+</html>

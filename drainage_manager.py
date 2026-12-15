@@ -1,15 +1,57 @@
+from array import array
+from collections import defaultdict
 import json
+import math
 import os
 from datetime import datetime
 
 INCIDENTS_FILE = "manhole_incidents.json"
+OVERRIDES_FILE = "manhole_overrides.json"
+GRID_CELL_DEG = 0.004  # ~440m spatial index cell
+MH_ID_PREFIX = "GCC-MH-"
+MH_CUSTOM_PREFIX = "GCC-MH-USR-"
+MH_ID_OFFSET = 1001
+
 
 class ManholeManager:
-    def __init__(self, roads_geojson_path="chennai_roads_elevated.geojson"):
-        self.manholes = []
+    def __init__(self, roads_geojson_path="chennai_roads_elevated.geojson", roads_data=None):
+        # Compact typed arrays instead of 223k Python tuples & string IDs (~9 MB vs ~64 MB)
+        self._lons = array("d")
+        self._lats = array("d")
+        self._elevs = array("f")
+        self._street_ids = array("I")
+        self._street_pool = []
+        self._count = 0
+
+        self._grid = {}
+        # Precomputed per-cell aggregates: (r, c) -> (count, sum_lat, sum_lon)
+        self._cell_stats = {}
         self.incidents = {}
+        self._blocked_ids = set()
+
+        # Admin overrides: custom added manholes & soft-removed municipal manholes
+        self.custom_manholes = {}
+        self.removed_manholes = set()
+        self._next_custom_seq = 1001
+
         self.load_incidents()
-        self.generate_municipal_manholes(roads_geojson_path)
+        self.load_overrides()
+        self.generate_municipal_manholes(roads_geojson_path, roads_data=roads_data)
+
+    @staticmethod
+    def _id_for_idx(rec_idx):
+        return f"{MH_ID_PREFIX}{MH_ID_OFFSET + rec_idx}"
+
+    def _idx_from_id(self, mh_id):
+        if not isinstance(mh_id, str) or not mh_id.startswith(MH_ID_PREFIX):
+            return None
+        try:
+            idx = int(mh_id[len(MH_ID_PREFIX):]) - MH_ID_OFFSET
+        except ValueError:
+            return None
+        if 0 <= idx < self._count:
+            return idx
+        return None
 
     def load_incidents(self):
         if os.path.exists(INCIDENTS_FILE):
@@ -20,63 +62,364 @@ class ManholeManager:
                 self.incidents = {}
         else:
             self.incidents = {}
+        self._blocked_ids = {
+            mh_id
+            for mh_id, inc in self.incidents.items()
+            if inc.get("status") == "BLOCKED"
+        }
 
     def save_incidents(self):
         with open(INCIDENTS_FILE, "w", encoding="utf-8") as f:
             json.dump(self.incidents, f, indent=2)
 
-    def generate_municipal_manholes(self, roads_path):
+    def load_overrides(self):
+        if os.path.exists(OVERRIDES_FILE):
+            try:
+                with open(OVERRIDES_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                self.custom_manholes = {
+                    item["id"]: item for item in data.get("custom_manholes", []) if "id" in item
+                }
+                self.removed_manholes = set(data.get("removed_manholes", []))
+                self._next_custom_seq = int(data.get("next_seq", 1001))
+                return
+            except Exception:
+                pass
+        self.custom_manholes = {}
+        self.removed_manholes = set()
+        self._next_custom_seq = 1001
+
+    def save_overrides(self):
+        payload = {
+            "next_seq": self._next_custom_seq,
+            "removed_manholes": sorted(self.removed_manholes),
+            "custom_manholes": list(self.custom_manholes.values()),
+        }
+        with open(OVERRIDES_FILE, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+
+    def generate_municipal_manholes(self, roads_path, roads_data=None):
         """
         CPHEEO / Indian Municipal Standards:
         Stormwater inlets & maintenance manholes spaced every 40-50m
         along urban corridors and junctions.
         """
-        if not os.path.exists(roads_path):
-            return
+        if roads_data is None:
+            if not os.path.exists(roads_path):
+                return
+            with open(roads_path, "r", encoding="utf-8") as f:
+                roads_data = json.load(f)
 
-        with open(roads_path, "r", encoding="utf-8") as f:
-            roads_data = json.load(f)
+        lons = self._lons
+        lats = self._lats
+        elevs = self._elevs
+        street_ids = self._street_ids
+        street_pool = self._street_pool
+        street_map = {}
 
-        mh_counter = 1000
+        tmp_grid = defaultdict(list)
+        cell_stats = self._cell_stats
+
         for feat in roads_data.get("features", []):
             coords = feat.get("geometry", {}).get("coordinates", [])
+            if len(coords) < 2:
+                continue
             props = feat.get("properties", {})
             street_name = props.get("name", "Urban Corridor")
-            elev = props.get("elevation_msl", 4.0)
+            s_idx = street_map.get(street_name)
+            if s_idx is None:
+                s_idx = len(street_pool)
+                street_map[street_name] = s_idx
+                street_pool.append(street_name)
 
-            if len(coords) >= 2:
-                sample_indices = [0, len(coords) // 2, len(coords) - 1]
-                for idx in sample_indices:
-                    pt = coords[idx]
-                    if isinstance(pt[0], (int, float)) and isinstance(pt[1], (int, float)):
-                        mh_counter += 1
-                        mh_id = f"GCC-MH-{mh_counter}"
-                        
-                        incident = self.incidents.get(mh_id, None)
-                        status = incident.get("status", "CLEAN") if incident else "CLEAN"
+            elev = float(props.get("elevation_msl", 4.0))
 
-                        self.manholes.append({
-                            "type": "Feature",
-                            "geometry": {
-                                "type": "Point",
-                                "coordinates": [round(pt[0], 6), round(pt[1], 6)]
-                            },
-                            "properties": {
-                                "id": mh_id,
-                                "street": street_name,
-                                "elevation_msl": elev,
-                                "type": "Stormwater Grate & Inspection Chamber",
-                                "status": status,
-                                "last_reported": incident.get("timestamp", "") if incident else "",
-                                "image_url": incident.get("image_url", "") if incident else "",
-                                "report_notes": incident.get("notes", "") if incident else ""
-                            }
-                        })
+            for idx in (0, len(coords) // 2, len(coords) - 1):
+                pt = coords[idx]
+                if isinstance(pt[0], (int, float)) and isinstance(pt[1], (int, float)):
+                    lon = round(pt[0], 6)
+                    lat = round(pt[1], 6)
+
+                    rec_idx = len(lons)
+                    lons.append(lon)
+                    lats.append(lat)
+                    elevs.append(elev)
+                    street_ids.append(s_idx)
+
+                    cell = (
+                        math.floor(lat / GRID_CELL_DEG),
+                        math.floor(lon / GRID_CELL_DEG),
+                    )
+                    tmp_grid[cell].append(rec_idx)
+                    stats = cell_stats.get(cell)
+                    if stats is None:
+                        cell_stats[cell] = [1, lat, lon]
+                    else:
+                        stats[0] += 1
+                        stats[1] += lat
+                        stats[2] += lon
+
+        self._count = len(lons)
+        self._grid = {cell: array("I", idxs) for cell, idxs in tmp_grid.items()}
+        self._cell_stats = {cell: (s[0], s[1], s[2]) for cell, s in cell_stats.items()}
+
+    def _serialize_manhole(self, rec_idx, include_image=False):
+        mh_id = self._id_for_idx(rec_idx)
+        lon = self._lons[rec_idx]
+        lat = self._lats[rec_idx]
+        street_name = self._street_pool[self._street_ids[rec_idx]]
+        elev = round(self._elevs[rec_idx], 2)
+
+        incident = self.incidents.get(mh_id)
+        if incident and incident.get("status") == "BLOCKED":
+            payload = {
+                "id": mh_id,
+                "lat": lat,
+                "lon": lon,
+                "street": street_name,
+                "elevation_msl": elev,
+                "status": "BLOCKED",
+                "last_reported": incident.get("timestamp", ""),
+                "verified": bool(incident.get("verified", False)),
+                "has_image": bool(incident.get("image_url")),
+                "report_notes": incident.get("notes", ""),
+            }
+            if include_image:
+                payload["image_url"] = incident.get("image_url", "")
+            return payload
+        return {
+            "id": mh_id,
+            "lat": lat,
+            "lon": lon,
+            "street": street_name,
+            "elevation_msl": elev,
+            "status": "CLEAN",
+        }
+
+    def _serialize_custom_manhole(self, item, include_image=False):
+        mh_id = item["id"]
+        incident = self.incidents.get(mh_id)
+        if incident and incident.get("status") == "BLOCKED":
+            payload = {
+                "id": mh_id,
+                "lat": item["lat"],
+                "lon": item["lon"],
+                "street": item.get("street", "Custom Municipal Inlet"),
+                "elevation_msl": item.get("elevation_msl", 4.0),
+                "status": "BLOCKED",
+                "is_custom": True,
+                "last_reported": incident.get("timestamp", ""),
+                "verified": bool(incident.get("verified", False)),
+                "has_image": bool(incident.get("image_url")),
+                "report_notes": incident.get("notes", ""),
+            }
+            if include_image:
+                payload["image_url"] = incident.get("image_url", "")
+            return payload
+        return {
+            "id": mh_id,
+            "lat": item["lat"],
+            "lon": item["lon"],
+            "street": item.get("street", "Custom Municipal Inlet"),
+            "elevation_msl": item.get("elevation_msl", 4.0),
+            "status": "CLEAN",
+            "is_custom": True,
+        }
+
+    def get_manhole_details(self, mh_id):
+        if mh_id in self.removed_manholes:
+            return None
+        if mh_id in self.custom_manholes:
+            return self._serialize_custom_manhole(self.custom_manholes[mh_id], include_image=True)
+        rec_idx = self._idx_from_id(mh_id)
+        if rec_idx is None:
+            return None
+        return self._serialize_manhole(rec_idx, include_image=True)
+
+    def query_viewport(self, min_lat, min_lon, max_lat, max_lon, zoom=12, limit=3500):
+        if min_lat > max_lat:
+            min_lat, max_lat = max_lat, min_lat
+        if min_lon > max_lon:
+            min_lon, max_lon = max_lon, min_lon
+
+        limit = max(100, min(int(limit), 8000))
+        zoom = int(zoom)
+
+        lats = self._lats
+        lons = self._lons
+
+        # Always collect blocked manholes in view so critical alerts remain visible at every zoom
+        blocked = []
+        blocked_indices = set()
+        for mh_id in self._blocked_ids:
+            if mh_id in self.removed_manholes:
+                continue
+            if mh_id in self.custom_manholes:
+                cm = self.custom_manholes[mh_id]
+                if min_lat <= cm["lat"] <= max_lat and min_lon <= cm["lon"] <= max_lon:
+                    blocked.append(self._serialize_custom_manhole(cm))
+                continue
+            rec_idx = self._idx_from_id(mh_id)
+            if rec_idx is None:
+                continue
+            blocked_indices.add(rec_idx)
+            lat = lats[rec_idx]
+            lon = lons[rec_idx]
+            if min_lat <= lat <= max_lat and min_lon <= lon <= max_lon:
+                blocked.append(self._serialize_manhole(rec_idx))
+
+        r0 = math.floor(min_lat / GRID_CELL_DEG)
+        r1 = math.floor(max_lat / GRID_CELL_DEG)
+        c0 = math.floor(min_lon / GRID_CELL_DEG)
+        c1 = math.floor(max_lon / GRID_CELL_DEG)
+
+        if zoom < 14:
+            if zoom <= 10:
+                cluster_deg = 0.08
+            elif zoom == 11:
+                cluster_deg = 0.055
+            elif zoom == 12:
+                cluster_deg = 0.036
+            else:
+                cluster_deg = 0.024
+
+            buckets = {}
+            total_in_view = 0
+            for (r, c), (cnt, sum_lat, sum_lon) in self._cell_stats.items():
+                if r0 <= r <= r1 and c0 <= c <= c1:
+                    total_in_view += cnt
+                    avg_lat = sum_lat / cnt
+                    avg_lon = sum_lon / cnt
+                    b_key = (
+                        math.floor(avg_lat / cluster_deg),
+                        math.floor(avg_lon / cluster_deg),
+                    )
+                    bucket = buckets.get(b_key)
+                    if bucket is None:
+                        buckets[b_key] = [cnt, sum_lat, sum_lon]
+                    else:
+                        bucket[0] += cnt
+                        bucket[1] += sum_lat
+                        bucket[2] += sum_lon
+
+            # Include custom clean manholes in cluster buckets
+            for mh_id, cm in self.custom_manholes.items():
+                if mh_id in self._blocked_ids:
+                    continue
+                if min_lat <= cm["lat"] <= max_lat and min_lon <= cm["lon"] <= max_lon:
+                    total_in_view += 1
+                    b_key = (
+                        math.floor(cm["lat"] / cluster_deg),
+                        math.floor(cm["lon"] / cluster_deg),
+                    )
+                    bucket = buckets.get(b_key)
+                    if bucket is None:
+                        buckets[b_key] = [1, cm["lat"], cm["lon"]]
+                    else:
+                        bucket[0] += 1
+                        bucket[1] += cm["lat"]
+                        bucket[2] += cm["lon"]
+
+            clusters = [
+                {
+                    "lat": round(b[1] / b[0], 6),
+                    "lon": round(b[2] / b[0], 6),
+                    "count": b[0],
+                }
+                for b in buckets.values()
+            ]
+            return {
+                "mode": "clusters",
+                "zoom": zoom,
+                "total_in_view": total_in_view,
+                "clusters": clusters,
+                "blocked": blocked,
+            }
+
+        # Street-level zoom (zoom >= 15): return individual manholes inside viewport
+        removed = self.removed_manholes
+        clean_indices = []
+        grid = self._grid
+        for r in range(r0, r1 + 1):
+            for c in range(c0, c1 + 1):
+                indices = grid.get((r, c))
+                if not indices:
+                    continue
+                for rec_idx in indices:
+                    if rec_idx in blocked_indices:
+                        continue
+                    if removed and self._id_for_idx(rec_idx) in removed:
+                        continue
+                    lat = lats[rec_idx]
+                    lon = lons[rec_idx]
+                    if min_lat <= lat <= max_lat and min_lon <= lon <= max_lon:
+                        clean_indices.append(rec_idx)
+
+        total_clean = len(clean_indices)
+        truncated = total_clean > limit
+        if truncated:
+            step = math.ceil(total_clean / limit)
+            clean_indices = clean_indices[::step][:limit]
+
+        elevs = self._elevs
+        street_ids = self._street_ids
+        street_pool = self._street_pool
+
+        manholes = [
+            {
+                "id": self._id_for_idx(i),
+                "lat": lats[i],
+                "lon": lons[i],
+                "street": street_pool[street_ids[i]],
+                "elevation_msl": round(elevs[i], 2),
+                "status": "CLEAN",
+            }
+            for i in clean_indices
+        ]
+
+        # Always append custom manholes in viewport so newly added inlets show immediately
+        for mh_id, cm in self.custom_manholes.items():
+            if mh_id in self._blocked_ids:
+                continue
+            if min_lat <= cm["lat"] <= max_lat and min_lon <= cm["lon"] <= max_lon:
+                manholes.append(self._serialize_custom_manhole(cm))
+                total_clean += 1
+
+        return {
+            "mode": "points",
+            "zoom": zoom,
+            "total_in_view": total_clean + len(blocked),
+            "truncated": truncated,
+            "manholes": manholes,
+            "blocked": blocked,
+        }
 
     def get_manholes_geojson(self):
+        features = []
+        for i in range(self._count):
+            mh_id = self._id_for_idx(i)
+            incident = self.incidents.get(mh_id)
+            status = incident.get("status", "CLEAN") if incident else "CLEAN"
+            features.append({
+                "type": "Feature",
+                "geometry": {
+                    "type": "Point",
+                    "coordinates": [self._lons[i], self._lats[i]]
+                },
+                "properties": {
+                    "id": mh_id,
+                    "street": self._street_pool[self._street_ids[i]],
+                    "elevation_msl": round(self._elevs[i], 2),
+                    "type": "Stormwater Grate & Inspection Chamber",
+                    "status": status,
+                    "last_reported": incident.get("timestamp", "") if incident else "",
+                    "image_url": incident.get("image_url", "") if incident else "",
+                    "report_notes": incident.get("notes", "") if incident else ""
+                }
+            })
         return {
             "type": "FeatureCollection",
-            "features": self.manholes
+            "features": features
         }
 
     def report_blockage(self, mh_id, notes, image_base64=""):
@@ -89,29 +432,155 @@ class ManholeManager:
             "alert_sent_to": "Greater Chennai Corporation (GCC) Stormwater Drainage Dept (SWD)"
         }
         self.incidents[mh_id] = incident_data
+        self._blocked_ids.add(mh_id)
         self.save_incidents()
 
-        for mh in self.manholes:
-            if mh["properties"]["id"] == mh_id:
-                mh["properties"]["status"] = "BLOCKED"
-                mh["properties"]["last_reported"] = incident_data["timestamp"]
-                mh["properties"]["image_url"] = image_base64
-                mh["properties"]["report_notes"] = notes
-                break
-
-        return {"status": "success", "message": f"Alert pushed to GCC Control Room for {mh_id}"}
+        return {
+            "status": "success",
+            "message": f"Alert pushed to GCC Control Room for {mh_id}",
+        }
 
     def resolve_blockage(self, mh_id):
         if mh_id in self.incidents:
             del self.incidents[mh_id]
             self.save_incidents()
+        self._blocked_ids.discard(mh_id)
 
-        for mh in self.manholes:
-            if mh["properties"]["id"] == mh_id:
-                mh["properties"]["status"] = "CLEAN"
-                mh["properties"]["last_reported"] = ""
-                mh["properties"]["image_url"] = ""
-                mh["properties"]["report_notes"] = ""
-                break
+        return {
+            "status": "success",
+            "message": f"{mh_id} marked as Restored & Cleaned by GCC",
+        }
 
-        return {"status": "success", "message": f"{mh_id} marked as Restored & Cleaned by GCC"}
+    def verify_manhole(self, mh_id):
+        if mh_id in self.incidents:
+            self.incidents[mh_id]["verified"] = True
+            self.incidents[mh_id]["status"] = "BLOCKED"
+            self.incidents[mh_id]["verified_at"] = datetime.now().strftime("%d %b %Y, %I:%M %p")
+            self._blocked_ids.add(mh_id)
+            self.save_incidents()
+            return {"status": "success", "message": f"Verified choke on {mh_id} & recalibrated runoff", "verified": True}
+        self.report_blockage(mh_id, "Verified surcharged drain via Command Center", "")
+        self.incidents[mh_id]["verified"] = True
+        self.save_incidents()
+        return {"status": "success", "message": f"Verified choke on {mh_id} & recalibrated runoff", "verified": True}
+
+    def add_manhole(self, lat, lon, street="Custom Municipal Inlet", elevation_msl=4.0, status="CLEAN", notes=""):
+        mh_id = f"{MH_CUSTOM_PREFIX}{self._next_custom_seq}"
+        self._next_custom_seq += 1
+        item = {
+            "id": mh_id,
+            "lat": round(float(lat), 6),
+            "lon": round(float(lon), 6),
+            "street": (street or "Custom Municipal Inlet").strip(),
+            "elevation_msl": round(float(elevation_msl), 2),
+            "created_at": datetime.now().strftime("%d %b %Y, %I:%M %p"),
+        }
+        self.custom_manholes[mh_id] = item
+        self.save_overrides()
+
+        if status == "BLOCKED":
+            self.report_blockage(mh_id, notes or "Marked blocked by Admin", "")
+
+        return {
+            "status": "success",
+            "message": f"Added manhole {mh_id}",
+            "manhole": self._serialize_custom_manhole(item, include_image=True),
+        }
+
+    def update_manhole(self, mh_id, lat=None, lon=None, street=None, elevation_msl=None, status=None, notes=None):
+        if mh_id in self.removed_manholes:
+            return {"status": "error", "message": f"{mh_id} is removed"}
+
+        if mh_id in self.custom_manholes:
+            cm = self.custom_manholes[mh_id]
+            if lat is not None:
+                cm["lat"] = round(float(lat), 6)
+            if lon is not None:
+                cm["lon"] = round(float(lon), 6)
+            if street is not None:
+                cm["street"] = street.strip() or cm["street"]
+            if elevation_msl is not None:
+                cm["elevation_msl"] = round(float(elevation_msl), 2)
+            self.save_overrides()
+        elif self._idx_from_id(mh_id) is None:
+            return {"status": "error", "message": f"Manhole {mh_id} not found"}
+
+        if status == "BLOCKED":
+            self.report_blockage(mh_id, notes or "Marked blocked by Admin", "")
+        elif status == "CLEAN":
+            self.resolve_blockage(mh_id)
+
+        return {
+            "status": "success",
+            "message": f"Updated manhole {mh_id}",
+            "manhole": self.get_manhole_details(mh_id),
+        }
+
+    def remove_manhole(self, mh_id):
+        if mh_id in self.custom_manholes:
+            del self.custom_manholes[mh_id]
+            self.save_overrides()
+            if mh_id in self.incidents:
+                del self.incidents[mh_id]
+                self.save_incidents()
+            self._blocked_ids.discard(mh_id)
+            return {"status": "success", "message": f"Deleted custom manhole {mh_id}"}
+
+        if self._idx_from_id(mh_id) is not None:
+            self.removed_manholes.add(mh_id)
+            self.save_overrides()
+            if mh_id in self.incidents:
+                del self.incidents[mh_id]
+                self.save_incidents()
+            self._blocked_ids.discard(mh_id)
+            return {"status": "success", "message": f"Removed municipal manhole {mh_id} from map"}
+
+        return {"status": "error", "message": f"Manhole {mh_id} not found"}
+
+    def restore_manhole(self, mh_id):
+        if mh_id in self.removed_manholes:
+            self.removed_manholes.discard(mh_id)
+            self.save_overrides()
+            return {
+                "status": "success",
+                "message": f"Restored manhole {mh_id}",
+                "manhole": self.get_manhole_details(mh_id),
+            }
+        return {"status": "error", "message": f"{mh_id} is not in removed list"}
+
+    def get_admin_summary(self):
+        blocked_items = []
+        for mh_id in sorted(self._blocked_ids):
+            if mh_id in self.removed_manholes:
+                continue
+            detail = self.get_manhole_details(mh_id)
+            if detail:
+                detail.pop("image_url", None)
+                blocked_items.append(detail)
+
+        custom_items = [
+            self._serialize_custom_manhole(cm, include_image=False)
+            for cm in self.custom_manholes.values()
+        ]
+
+        removed_items = []
+        for mh_id in sorted(self.removed_manholes):
+            idx = self._idx_from_id(mh_id)
+            if idx is not None:
+                removed_items.append({
+                    "id": mh_id,
+                    "lat": self._lats[idx],
+                    "lon": self._lons[idx],
+                    "street": self._street_pool[self._street_ids[idx]],
+                })
+
+        return {
+            "total_active_manholes": self._count - len(self.removed_manholes) + len(self.custom_manholes),
+            "base_manholes": self._count,
+            "custom_manholes_count": len(custom_items),
+            "removed_manholes_count": len(removed_items),
+            "blocked_count": len(blocked_items),
+            "blocked_manholes": blocked_items,
+            "custom_manholes": custom_items,
+            "removed_manholes": removed_items,
+        }

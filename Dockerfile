@@ -12,8 +12,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Saara project code copy karein
 COPY . .
 
-# Cloud Run dynamic PORT use karta hai (default 8080)
+# Cloud Run / Azure Container Apps dynamic PORT (default 8080) & lean OpenBLAS threads
 ENV PORT=8080
+ENV OPENBLAS_NUM_THREADS=1
+ENV OMP_NUM_THREADS=1
 EXPOSE 8080
 
 CMD exec uvicorn app:app --host 0.0.0.0 --port ${PORT}

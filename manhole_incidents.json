@@ -39,14 +39,6 @@
     "timestamp": "12 Sep 2026, 06:34 PM",
     "alert_sent_to": "Greater Chennai Corporation (GCC) Stormwater Drainage Dept (SWD)"
   },
-  "GCC-MH-161699": {
-    "id": "GCC-MH-161699",
-    "status": "BLOCKED",
-    "notes": "Choked with plastic waste & silt",
-    "image_url": "",
-    "timestamp": "13 Sep 2026, 12:15 AM",
-    "alert_sent_to": "Greater Chennai Corporation (GCC) Stormwater Drainage Dept (SWD)"
-  },
   "GCC-MH-141235": {
     "id": "GCC-MH-141235",
     "status": "BLOCKED",
@@ -69,6 +61,38 @@
     "notes": "Choked with plastic waste & silt",
     "image_url": "",
     "timestamp": "17 Sep 2026, 09:24 PM",
+    "alert_sent_to": "Greater Chennai Corporation (GCC) Stormwater Drainage Dept (SWD)"
+  },
+  "GCC-MH-133178": {
+    "id": "GCC-MH-133178",
+    "status": "BLOCKED",
+    "notes": "[Plastic & Silt Choke] Reported via Citizen Portal",
+    "image_url": "",
+    "timestamp": "15 Dec 2026, 10:44 PM",
+    "alert_sent_to": "Greater Chennai Corporation (GCC) Stormwater Drainage Dept (SWD)"
+  },
+  "GCC-MH-31297": {
+    "id": "GCC-MH-31297",
+    "status": "BLOCKED",
+    "notes": "[Plastic & Silt Choke] Reported via Citizen Portal",
+    "image_url": "",
+    "timestamp": "15 Dec 2026, 10:45 PM",
+    "alert_sent_to": "Greater Chennai Corporation (GCC) Stormwater Drainage Dept (SWD)"
+  },
+  "GCC-MH-200553": {
+    "id": "GCC-MH-200553",
+    "status": "BLOCKED",
+    "notes": "Marked blocked by Admin",
+    "image_url": "",
+    "timestamp": "15 Dec 2026, 11:16 PM",
+    "alert_sent_to": "Greater Chennai Corporation (GCC) Stormwater Drainage Dept (SWD)"
+  },
+  "GCC-MH-2479": {
+    "id": "GCC-MH-2479",
+    "status": "BLOCKED",
+    "notes": "[Waterlogging on Street] zx",
+    "image_url": "",
+    "timestamp": "16 Dec 2026, 01:46 AM",
     "alert_sent_to": "Greater Chennai Corporation (GCC) Stormwater Drainage Dept (SWD)"
   }
 }

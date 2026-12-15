@@ -1,0 +1,22 @@
+{
+  "next_seq": 1003,
+  "removed_manholes": [],
+  "custom_manholes": [
+    {
+      "id": "GCC-MH-USR-1001",
+      "lat": 13.076881,
+      "lon": 80.245405,
+      "street": "Urban Corridor Inlet",
+      "elevation_msl": 4.0,
+      "created_at": "14 Dec 2026, 06:14 PM"
+    },
+    {
+      "id": "GCC-MH-USR-1002",
+      "lat": 13.077222,
+      "lon": 80.243601,
+      "street": "Urban Corridor Inlet",
+      "elevation_msl": 4.0,
+      "created_at": "15 Dec 2026, 11:18 PM"
+    }
+  ]
+}
