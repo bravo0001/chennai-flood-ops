@@ -430,9 +430,6 @@ export function initFloodForgeTour({
   } else {
     initWelcomeAndAutoTour();
   }
-  } else {
-    scheduleAutoTour();
-  }
 
   window.FloodForgeTour = {
     start: () => startTour(true),
