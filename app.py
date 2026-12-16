@@ -7,6 +7,7 @@ from pydantic import BaseModel
 import gc
 import gzip
 import json
+import math
 import os
 import shutil
 import threading
@@ -17,6 +18,7 @@ from router import FloodRouter
 from drainage_manager import ManholeManager
 from services.admin_gis_store import AdminGisStore, MARKING_CATEGORIES
 from services.nowcast_orchestrator import NowcastOrchestrator
+from services.rewards_store import RewardsStore
 from services.road_ward_index import RoadSpatialIndex
 from engine.spatial_index import SpatialAssetIndex
 
@@ -98,6 +100,7 @@ _last_sim_params = (25.0, 60.0, 0.5)
 nowcast_orchestrator = NowcastOrchestrator()
 admin_gis_store = AdminGisStore()
 admin_gis_store.sync_all_ward_road_stats(road_spatial_index)
+rewards_store = RewardsStore()
 
 
 def _sync_choked_manholes_and_recalibrate():
@@ -381,7 +384,67 @@ def get_manholes():
 class ReportRequest(BaseModel):
     id: str
     notes: str = "Choked with plastic and silt"
+    citizen_id: str = ""
+    citizen_name: str = ""
     image_base64: str = ""
+    proof_image_base64: str = ""
+    reporter_lat: Optional[float] = None
+    reporter_lon: Optional[float] = None
+    distance_m: Optional[float] = None
+    capture_mode: str = "live_camera"
+    demo_override: bool = False
+
+
+def _validate_geofence_50m(
+    mh_id: str,
+    reporter_lat: Optional[float],
+    reporter_lon: Optional[float],
+    distance_m: Optional[float],
+    demo_override: bool,
+    capture_mode: str,
+) -> tuple[Optional[JSONResponse], Optional[float]]:
+    if capture_mode and capture_mode not in ("live_camera", "camera_capture"):
+        return (
+            JSONResponse(
+                status_code=400,
+                content={
+                    "status": "error",
+                    "code": "GALLERY_DISABLED",
+                    "message": "Gallery uploads are disabled. Capture a live on-site photo.",
+                },
+            ),
+            None,
+        )
+
+    computed_dist: Optional[float] = distance_m
+    if reporter_lat is not None and reporter_lon is not None:
+        coords_info = manhole_mgr.get_manhole_coords(mh_id)
+        if coords_info is not None:
+            mh_lat, mh_lon, _ = coords_info
+            # Haversine meters between reporter GPS and exact manhole coordinates
+            r_m = 6371000.0
+            phi1 = math.radians(float(reporter_lat))
+            phi2 = math.radians(float(mh_lat))
+            dphi = phi2 - phi1
+            dl = math.radians(float(mh_lon) - float(reporter_lon))
+            a = math.sin(dphi * 0.5) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dl * 0.5) ** 2
+            computed_dist = 2.0 * r_m * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+    if not demo_override and computed_dist is not None and float(computed_dist) > 50.0:
+        return (
+            JSONResponse(
+                status_code=400,
+                content={
+                    "status": "error",
+                    "code": "OUTSIDE_50M_GEOFENCE",
+                    "distance_m": round(float(computed_dist), 1),
+                    "message": f"Too far ({round(float(computed_dist))}m away). Move within 50m of {mh_id} or enable Demo GPS Override.",
+                },
+            ),
+            computed_dist,
+        )
+
+    return None, computed_dist
 
 
 @app.get("/api/road-depth")
@@ -400,20 +463,183 @@ def get_road_depth_at(lat: float, lon: float):
 
 @app.post("/api/manhole/report")
 def report_manhole(req: ReportRequest):
-    res = manhole_mgr.report_blockage(req.id, req.notes, req.image_base64)
+    cid = req.citizen_id.strip()
+    cname = req.citizen_name.strip()
+    if not cid or not cname:
+        return JSONResponse(
+            status_code=401,
+            content={
+                "status": "error",
+                "code": "CITIZEN_AUTH_REQUIRED",
+                "message": "Verified Citizen sign-in (citizen_id & citizen_name) is required to submit reports.",
+            },
+        )
+    err_resp, verified_dist = _validate_geofence_50m(
+        req.id, req.reporter_lat, req.reporter_lon, req.distance_m, req.demo_override, req.capture_mode
+    )
+    if err_resp is not None:
+        return err_resp
+    proof = req.proof_image_base64 or req.image_base64
+    res = manhole_mgr.report_blockage(
+        req.id,
+        req.notes,
+        proof,
+        reporter_lat=req.reporter_lat,
+        reporter_lon=req.reporter_lon,
+        distance_m=verified_dist,
+        capture_mode=req.capture_mode,
+        demo_override=req.demo_override,
+        citizen_id=cid,
+        citizen_name=cname,
+    )
+    coords_info = manhole_mgr.get_manhole_coords(req.id)
+    mh_street = coords_info[2] if coords_info else "Chennai Street"
+    credit_entry = rewards_store.record_report_credits(
+        manhole_id=req.id,
+        citizen_id=cid,
+        citizen_name=cname,
+        street=mh_street,
+        demo_override=req.demo_override,
+    )
+    res["distance_m"] = round(float(verified_dist), 1) if verified_dist is not None else None
     res["affected_roads"] = _sync_choked_manholes_and_recalibrate()
+    res["report_id"] = credit_entry["report_id"]
+    res["citizen_id"] = credit_entry["citizen_id"]
+    res["citizen_name"] = credit_entry["citizen_name"]
+    res["credits_awarded"] = credit_entry["credits"]
+    res["credits_status"] = credit_entry["status"]
+    res["available_credits"] = credit_entry["available_credits"]
+    res["pending_credits"] = credit_entry["pending_credits"]
+    res["reward_unlocked"] = credit_entry["status"] == "CREDITED"
     return res
 
 
 class ResolveRequest(BaseModel):
     id: str
+    notes: str = ""
+    proof_image_base64: str = ""
+    image_base64: str = ""
+    reporter_lat: Optional[float] = None
+    reporter_lon: Optional[float] = None
+    distance_m: Optional[float] = None
+    capture_mode: str = "live_camera"
+    demo_override: bool = False
 
 
 @app.post("/api/manhole/resolve")
 def resolve_manhole(req: ResolveRequest):
-    res = manhole_mgr.resolve_blockage(req.id)
+    err_resp, verified_dist = _validate_geofence_50m(
+        req.id, req.reporter_lat, req.reporter_lon, req.distance_m, req.demo_override, req.capture_mode
+    )
+    if err_resp is not None:
+        return err_resp
+    proof = req.proof_image_base64 or req.image_base64
+    res = manhole_mgr.resolve_blockage(
+        req.id,
+        proof_image_base64=proof,
+        reporter_lat=req.reporter_lat,
+        reporter_lon=req.reporter_lon,
+        distance_m=verified_dist,
+        capture_mode=req.capture_mode,
+        demo_override=req.demo_override,
+        resolution_notes=req.notes,
+    )
+    res["distance_m"] = round(float(verified_dist), 1) if verified_dist is not None else None
     res["affected_roads"] = _sync_choked_manholes_and_recalibrate()
+    awarded = rewards_store.award_credits_for_manhole(req.id)
+    res["awarded_credits"] = awarded
     return res
+
+
+class VerifyManholeRequest(BaseModel):
+    id: str
+
+
+def _verify_manhole_and_unlock(mh_id: str) -> dict[str, Any]:
+    res = manhole_mgr.verify_manhole(mh_id)
+    res["affected_roads"] = _sync_choked_manholes_and_recalibrate()
+    awarded = rewards_store.award_credits_for_manhole(mh_id)
+    res["awarded_credits"] = awarded
+    return res
+
+
+@app.post("/api/manhole/verify")
+def verify_manhole_post(req: VerifyManholeRequest):
+    return _verify_manhole_and_unlock(req.id)
+
+
+class CitizenSessionRequest(BaseModel):
+    citizen_id: Optional[str] = None
+    citizen_name: str
+    mobile: str = ""
+    otp_code: str = "2026"
+
+
+class RedeemStoreRequest(BaseModel):
+    citizen_id: str = ""
+    citizen_name: str = ""
+    partner_id: str
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+
+
+class UseVoucherRequest(BaseModel):
+    voucher_code: str = ""
+    code: str = ""
+    citizen_id: Optional[str] = None
+
+
+@app.post("/api/citizen/session")
+def register_citizen_session(req: CitizenSessionRequest):
+    if not req.citizen_name.strip():
+        return JSONResponse(status_code=400, content={"status": "error", "message": "Full Name is required."})
+    citizen = rewards_store.register_citizen_session(
+        citizen_id=req.citizen_id, citizen_name=req.citizen_name, mobile=req.mobile
+    )
+    return {"status": "success", "citizen": citizen}
+
+
+@app.get("/api/rewards/store")
+def get_rewards_store(
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
+    citizen_id: str = "",
+    citizen_name: str = "",
+):
+    return rewards_store.get_store(
+        lat=lat, lon=lon, citizen_id=citizen_id, citizen_name=citizen_name, radius_km=2.0
+    )
+
+
+@app.get("/api/rewards")
+def get_citizen_rewards(
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
+    citizen_id: str = "",
+    citizen_name: str = "",
+):
+    return rewards_store.get_store(
+        lat=lat, lon=lon, citizen_id=citizen_id, citizen_name=citizen_name, radius_km=2.0
+    )
+
+
+@app.post("/api/rewards/redeem")
+def redeem_citizen_reward(req: RedeemStoreRequest):
+    status_code, payload = rewards_store.redeem_offer(
+        citizen_id=req.citizen_id,
+        citizen_name=req.citizen_name,
+        partner_id=req.partner_id,
+        lat=req.lat,
+        lon=req.lon,
+    )
+    return JSONResponse(status_code=status_code, content=payload)
+
+
+@app.post("/api/rewards/use-voucher")
+def use_citizen_voucher(req: UseVoucherRequest):
+    code = req.voucher_code or req.code
+    status_code, payload = rewards_store.use_voucher(code, citizen_id=req.citizen_id)
+    return JSONResponse(status_code=status_code, content=payload)
 
 
 # --- Admin GIS Studio & Command Center APIs ---
@@ -558,9 +784,7 @@ def admin_restore_manhole(mh_id: str):
 
 @app.post("/api/admin/manholes/{mh_id}/verify")
 def admin_verify_manhole(mh_id: str):
-    res = manhole_mgr.verify_manhole(mh_id)
-    res["affected_roads"] = _sync_choked_manholes_and_recalibrate()
-    return res
+    return _verify_manhole_and_unlock(mh_id)
 
 
 class WardFromRoadRequest(BaseModel):

@@ -351,6 +351,7 @@ async function refreshAdminOverview() {
     document.getElementById('kpi-reports').textContent = blockedManholes.length.toLocaleString();
 
     renderCitizenReportsList();
+    renderResolvedAuditsList(mh.resolved_audits || []);
     scheduleCouplingChartDraw();
     recalculateAdminSimulation();
   } catch (err) {
@@ -377,6 +378,10 @@ function renderCitizenReportsList() {
     const verBadge = item.verified
       ? `<span class="badge-tag badge-verified">VERIFIED</span>`
       : `<span class="badge-tag badge-unverified">SEVERE</span>`;
+    const reporterTxt = escapeHtml(item.reporter_name || 'Verified Citizen');
+    const couponCue = !item.verified
+      ? `<div class="coupon-unlock-pill">🪙 +50 Civic Credits on Verify</div>`
+      : '';
     return `
       <li class="entity-item">
         <div class="entity-head">
@@ -384,8 +389,10 @@ function renderCitizenReportsList() {
           ${verBadge}
         </div>
         <div class="entity-meta">
+          <b>👤 ${reporterTxt}</b> · Verified Citizen<br>
           ${escapeHtml(item.street || 'Urban Corridor')}${item.last_reported ? ` · ${escapeHtml(item.last_reported)}` : ''}<br>
           ${escapeHtml(item.report_notes || 'Waterlogging / Choke reported')}
+          ${couponCue}
         </div>
         ${item.has_image ? `<div class="report-thumb-wrap" data-thumb-id="${escapeHtml(item.id)}"><small style="color:var(--accent-cyan);">Loading photo...</small></div>` : ''}
         <div class="entity-actions">
@@ -439,25 +446,346 @@ window.adminFlyTo = function(lat, lon, zoom = 16) {
 
 window.adminVerifyManhole = async function(mhId) {
   const res = await fetch(`/api/admin/manholes/${encodeURIComponent(mhId)}/verify`, { method: 'POST' }).then(r => r.json());
-  showToast(res.message || `Verified ${mhId} & recalibrated runoff`);
+  const credited = res.awarded_credits?.[0];
+  showToast(credited ? `Verified ${mhId} · +${credited.credits} Civic Credits awarded to ${credited.citizen_name}` : (res.message || `Verified ${mhId} & recalibrated runoff`));
   await refreshAdminOverview();
   refreshManholesViewport();
 };
 
-window.adminClearManhole = async function(mhId) {
-  const res = await fetch('/api/manhole/resolve', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: mhId }),
-  }).then(r => r.json());
-  if (selectedInspectorManhole && selectedInspectorManhole.id === mhId) {
-    document.getElementById('adm-mh-actions').hidden = true;
-    selectedInspectorManhole = null;
-  }
-  showToast(res.message || `${mhId} marked cleared`);
-  await refreshAdminOverview();
-  refreshManholesViewport();
+window.adminClearManhole = function(mhId) {
+  openAdminResolveModal(mhId);
 };
+
+// --- Municipal Field Crew "After-Fix" Proof Modal (50m Geofence + Live Camera) ---
+let admResolveTarget = null;
+let admCrewCoords = null;
+let admCamStream = null;
+let admCapturedAfterDataUrl = null;
+let admResolveBound = false;
+
+function stopAdminCam() {
+  if (window.FloodForgeCameraProof && admCamStream) {
+    window.FloodForgeCameraProof.stopStream(admCamStream);
+  }
+  admCamStream = null;
+}
+
+function getEffectiveCrewTelemetry() {
+  const demoOn = document.getElementById('chk-adm-demo-gps')?.checked;
+  if (!admResolveTarget) return { ok: false, distM: null, lat: null, lon: null, demo: !!demoOn };
+  if (demoOn) {
+    return {
+      ok: true,
+      distM: 11.4,
+      lat: Number(admResolveTarget.lat),
+      lon: Number(admResolveTarget.lon),
+      demo: true,
+    };
+  }
+  if (!admCrewCoords) return { ok: false, distM: null, lat: null, lon: null, demo: false };
+  const d = window.FloodForgeCameraProof.haversineMeters(
+    admCrewCoords.lat,
+    admCrewCoords.lon,
+    Number(admResolveTarget.lat),
+    Number(admResolveTarget.lon),
+  );
+  return {
+    ok: d <= 50.0,
+    distM: d,
+    lat: admCrewCoords.lat,
+    lon: admCrewCoords.lon,
+    demo: false,
+  };
+}
+
+function updateAdminGeofenceUI() {
+  const badge = document.getElementById('adm-resolve-geofence-badge');
+  const capBtn = document.getElementById('btn-adm-capture-photo');
+  const submitBtn = document.getElementById('btn-confirm-resolve');
+  if (!badge || !capBtn || !submitBtn) return;
+
+  const tel = getEffectiveCrewTelemetry();
+  if (tel.distM == null) {
+    badge.className = 'geofence-badge geo-far';
+    badge.textContent = 'Waiting for field crew GPS signal (enable Admin Demo GPS Override for indoor check)...';
+    capBtn.disabled = true;
+    submitBtn.disabled = true;
+    return;
+  }
+
+  const distLabel = tel.distM < 1000 ? `${Math.round(tel.distM)} m` : `${(tel.distM / 1000).toFixed(2)} km`;
+  if (tel.ok) {
+    badge.className = 'geofence-badge geo-ok';
+    badge.textContent = tel.demo
+      ? `Field Crew Verified (${distLabel} from drain · Admin Demo GPS Override)`
+      : `On-Site Field Crew Verified (${distLabel} from drain · ≤ 50 m)`;
+    capBtn.disabled = !!admCapturedAfterDataUrl;
+    submitBtn.disabled = !admCapturedAfterDataUrl;
+  } else {
+    badge.className = 'geofence-badge geo-far';
+    badge.textContent = `Too Far (${distLabel} away — Crew must be within 50 m to verify clearance)`;
+    capBtn.disabled = true;
+    submitBtn.disabled = true;
+  }
+}
+
+function closeAdminResolveModal() {
+  stopAdminCam();
+  const backdrop = document.getElementById('admin-resolve-backdrop');
+  if (backdrop) backdrop.hidden = true;
+  admResolveTarget = null;
+  admCapturedAfterDataUrl = null;
+}
+
+function bindAdminResolveEvents() {
+  if (admResolveBound) return;
+  admResolveBound = true;
+
+  document.getElementById('btn-close-resolve-modal')?.addEventListener('click', closeAdminResolveModal);
+  document.getElementById('btn-cancel-resolve-modal')?.addEventListener('click', closeAdminResolveModal);
+  document.getElementById('admin-resolve-backdrop')?.addEventListener('click', e => {
+    if (e.target.id === 'admin-resolve-backdrop') closeAdminResolveModal();
+  });
+
+  document.getElementById('chk-adm-demo-gps')?.addEventListener('change', updateAdminGeofenceUI);
+
+  document.getElementById('btn-adm-capture-photo')?.addEventListener('click', () => {
+    if (!admResolveTarget || !window.FloodForgeCameraProof) return;
+    const videoEl = document.getElementById('adm-after-video');
+    const previewEl = document.getElementById('adm-after-preview');
+    const retakeBtn = document.getElementById('btn-adm-retake-photo');
+    const tel = getEffectiveCrewTelemetry();
+    if (!tel.ok || !videoEl || !videoEl.videoWidth) {
+      showToast('Move within 50 m of drain or wait for live camera feed');
+      return;
+    }
+    const stamped = window.FloodForgeCameraProof.stampWatermark(
+      videoEl,
+      videoEl.videoWidth,
+      videoEl.videoHeight,
+      {
+        mhId: `${admResolveTarget.id} AFTER-FIX`,
+        lat: tel.lat,
+        lon: tel.lon,
+        distanceM: tel.distM,
+      },
+    );
+    admCapturedAfterDataUrl = stamped;
+    previewEl.src = stamped;
+    previewEl.hidden = false;
+    videoEl.hidden = true;
+    if (retakeBtn) retakeBtn.hidden = false;
+    document.getElementById('adm-cam-status').textContent = 'After-fix proof watermarked';
+    updateAdminGeofenceUI();
+  });
+
+  document.getElementById('btn-adm-retake-photo')?.addEventListener('click', () => {
+    admCapturedAfterDataUrl = null;
+    document.getElementById('adm-after-preview').hidden = true;
+    const videoEl = document.getElementById('adm-after-video');
+    const fbWrap = document.getElementById('adm-after-fallback-wrap');
+    if (admCamStream) {
+      if (videoEl) videoEl.hidden = false;
+      if (fbWrap) fbWrap.hidden = true;
+      document.getElementById('adm-cam-status').textContent = 'Live camera active';
+    } else {
+      if (videoEl) videoEl.hidden = true;
+      if (fbWrap) fbWrap.hidden = false;
+      document.getElementById('adm-cam-status').textContent = 'Camera fallback mode';
+    }
+    document.getElementById('btn-adm-retake-photo').hidden = true;
+    updateAdminGeofenceUI();
+  });
+
+  document.getElementById('btn-confirm-resolve')?.addEventListener('click', async () => {
+    if (!admResolveTarget) return;
+    const tel = getEffectiveCrewTelemetry();
+    if (!tel.ok || !admCapturedAfterDataUrl) {
+      showToast('Capture live After-Fix photo within 50 m before resolving');
+      return;
+    }
+    const submitBtn = document.getElementById('btn-confirm-resolve');
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Verifying...';
+    const mhId = admResolveTarget.id;
+    const notes = (document.getElementById('adm-resolve-notes')?.value || '').trim();
+    try {
+      const resp = await fetch('/api/manhole/resolve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: mhId,
+          resolution_notes: notes || 'Field crew verified drain clearance',
+          reporter_lat: tel.lat,
+          reporter_lon: tel.lon,
+          distance_m: Number(tel.distM.toFixed(1)),
+          capture_mode: 'live_camera',
+          demo_override: tel.demo,
+          proof_image_base64: admCapturedAfterDataUrl,
+        }),
+      });
+      const res = await resp.json();
+      if (!resp.ok) {
+        showToast(res.detail || 'Resolution rejected by 50m geofence policy');
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Verify Clearance & Restore Capacity';
+        return;
+      }
+      if (selectedInspectorManhole && selectedInspectorManhole.id === mhId) {
+        document.getElementById('adm-mh-actions').hidden = true;
+        selectedInspectorManhole = null;
+      }
+      closeAdminResolveModal();
+      const credited = res.awarded_credits?.[0];
+      showToast(credited ? `${mhId} cleared · +${credited.credits} Civic Credits awarded to ${credited.citizen_name}` : (res.message || `${mhId} verified cleared & capacity restored`));
+      await refreshAdminOverview();
+      refreshManholesViewport();
+    } catch (err) {
+      console.error('Resolve err:', err);
+      showToast('Failed to submit field resolution');
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Verify Clearance & Restore Capacity';
+    }
+  });
+}
+
+async function openAdminResolveModal(mhId) {
+  bindAdminResolveEvents();
+  admCapturedAfterDataUrl = null;
+  admCrewCoords = null;
+
+  const fromList = blockedManholes.find(m => m.id === mhId);
+  admResolveTarget = fromList ? { ...fromList } : (selectedInspectorManhole && selectedInspectorManhole.id === mhId ? { ...selectedInspectorManhole } : { id: mhId, lat: 13.0827, lon: 80.2707, street: 'Chennai Corridor' });
+
+  const backdrop = document.getElementById('admin-resolve-backdrop');
+  const subEl = document.getElementById('adm-resolve-sub');
+  const beforeImg = document.getElementById('adm-before-img');
+  const beforeEmpty = document.getElementById('adm-before-empty');
+  const beforeMeta = document.getElementById('adm-before-meta');
+  const videoEl = document.getElementById('adm-after-video');
+  const previewEl = document.getElementById('adm-after-preview');
+  const fallbackWrap = document.getElementById('adm-after-fallback-wrap');
+  const camStatus = document.getElementById('adm-cam-status');
+  const retakeBtn = document.getElementById('btn-adm-retake-photo');
+  const demoChk = document.getElementById('chk-adm-demo-gps');
+  const notesInput = document.getElementById('adm-resolve-notes');
+  const submitBtn = document.getElementById('btn-confirm-resolve');
+
+  if (subEl) subEl.textContent = `${admResolveTarget.id} · ${admResolveTarget.street || 'Stormwater Inlet'}`;
+  if (demoChk) demoChk.checked = false;
+  if (notesInput) notesInput.value = '';
+  if (submitBtn) submitBtn.textContent = 'Verify Clearance & Restore Capacity';
+  if (previewEl) { previewEl.hidden = true; previewEl.src = ''; }
+  if (videoEl) videoEl.hidden = false;
+  if (retakeBtn) retakeBtn.hidden = true;
+  if (fallbackWrap) { fallbackWrap.innerHTML = ''; fallbackWrap.hidden = true; }
+  if (beforeImg) beforeImg.hidden = true;
+  if (beforeEmpty) { beforeEmpty.hidden = false; beforeEmpty.textContent = 'Loading citizen before photo...'; }
+  if (beforeMeta) beforeMeta.textContent = 'Reported: --';
+  if (backdrop) backdrop.hidden = false;
+
+  updateAdminGeofenceUI();
+
+  // Fetch authoritative manhole record (coords + before_photo_url)
+  try {
+    const detail = await fetch(`/api/manholes/${encodeURIComponent(mhId)}`).then(r => r.json());
+    if (detail && detail.lat && detail.lon) {
+      admResolveTarget = { ...admResolveTarget, ...detail };
+      if (subEl) subEl.textContent = `${admResolveTarget.id} · ${admResolveTarget.street || 'Stormwater Inlet'}`;
+    }
+    const photoSrc = detail.before_photo_url || detail.image_url;
+    if (photoSrc && beforeImg && beforeEmpty) {
+      beforeImg.src = photoSrc;
+      beforeImg.hidden = false;
+      beforeEmpty.hidden = true;
+    } else if (beforeEmpty) {
+      beforeEmpty.textContent = 'No citizen before photo attached';
+    }
+    if (beforeMeta) {
+      const bm = detail.before_meta || {};
+      const distTxt = bm.distance_m != null ? ` · ${bm.distance_m} m` : '';
+      beforeMeta.textContent = `Reported: ${bm.timestamp || detail.last_reported || '--'}${distTxt}`;
+    }
+  } catch {
+    if (beforeEmpty) beforeEmpty.textContent = 'No citizen before photo attached';
+  }
+
+  // Request live GPS
+  if (navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        admCrewCoords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+        updateAdminGeofenceUI();
+      },
+      () => updateAdminGeofenceUI(),
+      { enableHighAccuracy: true, timeout: 6000 },
+    );
+  }
+
+  // Start rear live camera with camera-only capture fallback
+  stopAdminCam();
+  if (window.FloodForgeCameraProof) {
+    const res = await window.FloodForgeCameraProof.startLiveCamera({
+      videoEl,
+      fallbackWrapEl: fallbackWrap,
+      statusEl: camStatus,
+      onFallbackImage: (imgEl, w, h) => {
+        const tel = getEffectiveCrewTelemetry();
+        if (!tel.ok) {
+          showToast('Crew GPS must be within 50 m (or enable Admin Demo GPS Override)');
+          return;
+        }
+        const stamped = window.FloodForgeCameraProof.stampWatermark(imgEl, w, h, {
+          mhId: `${admResolveTarget.id} AFTER-FIX`,
+          lat: tel.lat,
+          lon: tel.lon,
+          distanceM: tel.distM,
+        });
+        admCapturedAfterDataUrl = stamped;
+        previewEl.src = stamped;
+        previewEl.hidden = false;
+        videoEl.hidden = true;
+        fallbackWrap.hidden = true;
+        if (retakeBtn) retakeBtn.hidden = false;
+        updateAdminGeofenceUI();
+      },
+    });
+    admCamStream = res.stream;
+  }
+}
+
+function renderResolvedAuditsList(audits) {
+  const listEl = document.getElementById('list-resolved-audits');
+  const countEl = document.getElementById('count-resolved-list');
+  if (!listEl || !countEl) return;
+  const filtered = (audits || []).filter(a => matchesSearchFilter(a.id, a.street, a.resolution_notes));
+  countEl.textContent = filtered.length;
+  if (!filtered.length) {
+    listEl.innerHTML = `<li class="empty-hint">No field-verified clearance audits recorded yet.</li>`;
+    return;
+  }
+  listEl.innerHTML = filtered.slice(0, 8).map(a => {
+    const beforeHtml = a.before_photo_url
+      ? `<div class="audit-thumb-box"><span>Before</span><img src="${escapeHtml(a.before_photo_url)}" alt="Before ${escapeHtml(a.id)}" /></div>`
+      : `<div class="audit-thumb-box"><span>Before</span><div class="empty-hint" style="padding:10px;">No photo</div></div>`;
+    const afterHtml = a.after_photo_url
+      ? `<div class="audit-thumb-box"><span>After Cleared</span><img src="${escapeHtml(a.after_photo_url)}" alt="After ${escapeHtml(a.id)}" /></div>`
+      : `<div class="audit-thumb-box"><span>After Cleared</span><div class="empty-hint" style="padding:10px;">No photo</div></div>`;
+    return `
+      <li class="entity-item" style="border-left-color:var(--accent-emerald);">
+        <div class="entity-head">
+          <span>✅ ${escapeHtml(a.id)}</span>
+          <span class="badge-tag badge-verified">CLEARED</span>
+        </div>
+        <div class="entity-meta">
+          ${escapeHtml(a.street || 'Stormwater Inlet')} · ${escapeHtml(a.resolved_at || '')}<br>
+          ${escapeHtml(a.resolution_notes || 'Cleared & verified')}
+        </div>
+        <div class="audit-pair-thumbs">${beforeHtml}${afterHtml}</div>
+      </li>
+    `;
+  }).join('');
+}
 
 // --- Road Network & Viewport Manholes ---
 function loadRoadsOnce() {
@@ -603,25 +931,29 @@ function applyLiveNowcastToControls(nc) {
   const sum = nc.summary || {};
   const fv = nc.fused_vector || {};
   const imd = nc.imd_chennai;
+  const cloudPct = Math.round(Number(nc.cloud_cover_pct ?? 0));
+  const srcNote = nc.data_source || 'Live Grid';
+  const updNote = nc.fetched_at_ist || 'Live';
 
   document.getElementById('hdr-adm-rain').textContent = `${sum.peak_rain_mm_hr ?? 0} mm/hr`;
-  document.getElementById('hdr-adm-wind').textContent = `${fv.speed_kmh ?? '--'} km/h ${fv.compass ?? ''}`;
+  document.getElementById('hdr-adm-wind').textContent = `${fv.speed_kmh ?? '--'} km/h ${fv.compass ?? ''} · ${cloudPct}% Sky`;
 
   const imdEl = document.getElementById('hdr-adm-imd');
   if (imd && imd.nowcast_bulletin) {
     const lvl = (imd.nowcast_bulletin.warning_level || 'GREEN').toUpperCase();
     imdEl.dataset.level = lvl;
     imdEl.textContent = `RMC ${lvl}`;
-    imdEl.title = imd.nowcast_bulletin.summary_text || 'RMC Chennai Bulletin';
+    imdEl.title = `${srcNote} (Updated ${updNote}) | ${imd.nowcast_bulletin.summary_text || 'RMC Chennai Bulletin'}`;
   }
 
   const calNote = document.getElementById('adm-cal-note');
-  if (calNote && imd?.calibration) {
-    calNote.textContent = `RMC ${imd.calibration.warning_level} · Runoff Cal x${imd.calibration.runoff_multiplier} (${imd.calibration.soil_state})`;
+  if (calNote) {
+    const rmcTxt = imd?.calibration ? `RMC ${imd.calibration.warning_level} Cal x${imd.calibration.runoff_multiplier}` : 'Live Calibration';
+    calNote.textContent = `${srcNote} · ${updNote} · ${rmcTxt}`;
   }
 
   if (document.getElementById('adm-live-sync').checked) {
-    const synced = Math.min(150, Math.max(5, Math.round(sum.peak_rain_mm_hr || 25)));
+    const synced = Math.min(150, Math.max(0, Math.round(sum.peak_rain_mm_hr || 0)));
     document.getElementById('adm-input-rain').value = synced;
     document.getElementById('adm-val-rain').textContent = `${synced} mm/hr`;
     recalculateAdminSimulation();
@@ -632,10 +964,10 @@ function renderNowcastStep() {
   nowcastTracksGroup.clearLayers();
   if (!latestNowcast) return;
   const horizon = TIMELINE_HORIZONS[timelineStepIdx];
-  const originCells = latestNowcast.active_cells || [];
+  const originCells = latestNowcast.cloud_cells || latestNowcast.active_cells || [];
   const traj = latestNowcast.trajectory || [];
 
-  let estRain = latestNowcast.summary?.current_rain_mm_hr ?? 12.0;
+  let estRain = latestNowcast.summary?.current_rain_mm_hr ?? 0.0;
   if (horizon > 0) {
     const step = traj.find(s => s.horizon_min === horizon);
     if (step) {

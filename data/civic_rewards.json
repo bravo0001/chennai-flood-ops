@@ -1,0 +1,76 @@
+{
+  "partners": [
+    {
+      "id": "PARTNER-TNGR-CAFE",
+      "code_tag": "TNGR",
+      "shop_name": "T. Nagar Filter Coffee & Bakery",
+      "category": "Food & Cafe",
+      "offer_title": "20% Off Filter Coffee & Hot Snacks",
+      "terms": "Valid on bills \u20b9100+ \u2022 Single-use in-store digital coupon",
+      "credit_cost": 50,
+      "locality": "Panagal Park, T. Nagar",
+      "lat": 13.0422,
+      "lon": 80.2347
+    },
+    {
+      "id": "PARTNER-PONDY-PHARM",
+      "code_tag": "POND",
+      "shop_name": "MedCare 24x7 Pharmacy",
+      "category": "Pharmacy",
+      "offer_title": "\u20b950 Off Essential Medicines & First-Aid",
+      "terms": "Applicable on OTC medicines & monsoon first-aid \u2022 One per visit",
+      "credit_cost": 50,
+      "locality": "Pondy Bazaar, T. Nagar",
+      "lat": 13.0401,
+      "lon": 80.2382
+    },
+    {
+      "id": "PARTNER-TNGR-MART",
+      "code_tag": "NALL",
+      "shop_name": "Nalli Fresh Neighborhood Mart",
+      "category": "Grocery",
+      "offer_title": "\u20b9120 Off Emergency Groceries & Milk",
+      "terms": "Valid on minimum \u20b9300 basket \u2022 Usman Road store",
+      "credit_cost": 100,
+      "locality": "Usman Road, T. Nagar",
+      "lat": 13.0383,
+      "lon": 80.2315
+    },
+    {
+      "id": "PARTNER-MYLP-GEAR",
+      "code_tag": "RAIN",
+      "shop_name": "Metro Rain Gear & Hardware",
+      "category": "Rain Gear",
+      "offer_title": "Free Rain Poncho on \u20b9199+ Essentials",
+      "terms": "Redeemable during monsoon alerts \u2022 Show verified citizen coupon",
+      "credit_cost": 100,
+      "locality": "Luz Corner, Mylapore",
+      "lat": 13.0342,
+      "lon": 80.2649
+    },
+    {
+      "id": "PARTNER-NUNG-GROC",
+      "code_tag": "NUNG",
+      "shop_name": "Cauvery Daily Provision Store",
+      "category": "Grocery",
+      "offer_title": "\u20b980 Off Dry Rations & Drinking Water",
+      "terms": "Valid at Nungambakkam High Rd store \u2022 Non-transferable",
+      "credit_cost": 75,
+      "locality": "Nungambakkam High Rd",
+      "lat": 13.0582,
+      "lon": 80.2448
+    }
+  ],
+  "citizens": {
+    "CIT-ARJUN-2026": {
+      "citizen_id": "CIT-ARJUN-2026",
+      "citizen_name": "Arjun K.",
+      "mobile": "+91 98401 20260",
+      "verified": true,
+      "available_credits": 100,
+      "pending_credits": 0
+    }
+  },
+  "ledger": [],
+  "vouchers": []
+}

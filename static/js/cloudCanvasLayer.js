@@ -1,6 +1,6 @@
 /**
- * FloodForge Volumetric Cloud & Wind Advection Canvas Layer
- * Driven directly by /api/nowcast (ISRO MOSDAC + Open-Meteo Steering Winds).
+ * FloodForge Continuous Bilinear & Multi-Octave Volumetric Cloud Advection Layer
+ * Driven directly by live /api/nowcast 36-point Open-Meteo spatial grid + MOSDAC.
  * Exposes window.FloodForgeCloudLayer for both ES module & classic script portals.
  */
 (function (global) {
@@ -25,6 +25,13 @@
       t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
+  }
+
+  function escHtml(v) {
+    return String(v ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
   }
 
   function compassDir(deg) {
@@ -84,6 +91,10 @@
         'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:420;';
       container.appendChild(this._canvas);
 
+      // Offscreen coarse atmospheric field buffer for seamless bilinear metaball upscaling
+      this._fieldCanvas = document.createElement('canvas');
+      this._fieldCtx = this._fieldCanvas.getContext('2d');
+
       this._tooltip = document.createElement('div');
       this._tooltip.className = 'ff-cloud-tooltip';
       this._tooltip.style.display = 'none';
@@ -114,16 +125,12 @@
       map.off('move zoom zoomend viewreset resize', this._onMapTransform, this);
       map.off('mousemove', this._onMouseMove, this);
       map.off('mouseout', this._onMouseOut, this);
-      if (this._canvas && this._canvas.parentNode) {
-        this._canvas.parentNode.removeChild(this._canvas);
-      }
-      if (this._tooltip && this._tooltip.parentNode) {
-        this._tooltip.parentNode.removeChild(this._tooltip);
-      }
-      if (this._deckHint && this._deckHint.parentNode) {
-        this._deckHint.parentNode.removeChild(this._deckHint);
-      }
+      if (this._canvas && this._canvas.parentNode) this._canvas.parentNode.removeChild(this._canvas);
+      if (this._tooltip && this._tooltip.parentNode) this._tooltip.parentNode.removeChild(this._tooltip);
+      if (this._deckHint && this._deckHint.parentNode) this._deckHint.parentNode.removeChild(this._deckHint);
       this._canvas = null;
+      this._fieldCanvas = null;
+      this._fieldCtx = null;
       this._tooltip = null;
       this._deckHint = null;
       this._ctx = null;
@@ -163,12 +170,10 @@
 
     _buildCellsForHorizon: function (horizonMin) {
       if (!this._nowcast) return [];
-      const originCells = this._nowcast.active_cells || [];
+      const originCells = this._nowcast.cloud_cells || this._nowcast.active_cells || [];
       const traj = this._nowcast.trajectory || [];
       const cloudCover = this._nowcast.sources?.open_meteo?.cloud_cover_pct || {};
-      const lowPct = Number(cloudCover.low ?? 25);
-      const midPct = Number(cloudCover.mid ?? 20);
-      const highPct = Number(cloudCover.high ?? 30);
+      const defaultTotal = Number(this._nowcast.cloud_cover_pct ?? cloudCover.total ?? 0);
 
       let rawCells = originCells;
       let stepRain = Number(this._nowcast.summary?.current_rain_mm_hr ?? 0);
@@ -180,38 +185,39 @@
         }
       }
 
+      if (!rawCells || !rawCells.length) return [];
+
       const fv = this._nowcast.fused_vector || {};
       return rawCells.map((c, idx) => {
         const altHpa = Number(c.altitude_hpa ?? 850);
-        const layerDensity = altHpa > 700 ? lowPct : altHpa > 450 ? midPct : highPct;
-        const bt = Number(c.ir1_bt_k ?? 232);
-        const btWeight = bt < 220 ? 85 : bt < 230 ? 64 : 42;
-        const densityPct = Math.round(Math.min(98, Math.max(22, Math.max(layerDensity, btWeight))));
-
-        // Physical cloud cell radius in meters (2,500m to 6,500m)
-        const baseMeters = bt < 220 ? 5200 : bt < 230 ? 4000 : 3000;
-        const radiusM = Math.max(
-          2500,
-          Math.min(6500, Number(c.radius_m ?? baseMeters * (0.85 + densityPct / 260)))
+        const bt = Number(c.ir1_bt_k ?? 238);
+        const densityPct = Math.round(
+          Math.min(100, Math.max(15, Number(c.density_pct ?? (c.density != null ? c.density * 100 : defaultTotal))))
         );
-        const cellRain = Math.max(0, stepRain * (bt < 220 ? 1.25 : 0.85));
+        const cellRain = Math.max(0, Number(c.rain_mm_hr ?? stepRain));
+        const radiusM = Math.max(
+          3500,
+          Math.min(15500, Number(c.radius_m ?? 9500 + (densityPct / 100) * 4500))
+        );
 
+        // Multi-octave organic lobes for continuous bilinear blending (zero stamped circles)
         const rng = mulberry32(hashSeed(c.cell_id || idx));
-        const puffs = [];
-        const puffCount = bt < 220 ? 10 : 8;
-        for (let p = 0; p < puffCount; p++) {
-          const ang = (p / puffCount) * Math.PI * 2 + rng() * 0.65;
-          const distFrac = p === 0 ? 0.08 : 0.25 + rng() * 0.48;
-          puffs.push({
+        const lobes = [];
+        for (let l = 0; l < 5; l++) {
+          const ang = l * 2.39996 + rng() * 0.5;
+          const distFrac = l === 0 ? 0.05 : 0.24 + rng() * 0.42;
+          lobes.push({
             dx: Math.cos(ang) * distFrac,
-            dy: Math.sin(ang) * distFrac * 0.72,
-            rFrac: p === 0 ? 0.62 : 0.36 + rng() * 0.26,
+            dy: Math.sin(ang) * distFrac * 0.78,
+            scaleX: 0.72 + rng() * 0.45,
+            scaleY: 0.56 + rng() * 0.38,
+            rot: rng() * Math.PI,
             phase: rng() * Math.PI * 2,
           });
         }
 
         return {
-          cell_id: c.cell_id || `CELL-${idx}`,
+          cell_id: c.cell_id || `GRID-${idx}`,
           lat: Number(c.lat),
           lon: Number(c.lon),
           altitude_hpa: altHpa,
@@ -228,7 +234,7 @@
           rain_mm_hr: Math.round(cellRain * 10) / 10,
           radius_m: radiusM,
           radius_km: radiusM / 1000.0,
-          puffs: puffs,
+          lobes: lobes,
         };
       });
     },
@@ -259,6 +265,12 @@
       this._canvas.style.height = `${size.y}px`;
       if (this._ctx) {
         this._ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        this._ctx.imageSmoothingEnabled = true;
+        this._ctx.imageSmoothingQuality = 'high';
+      }
+      if (this._fieldCanvas) {
+        this._fieldCanvas.width = Math.max(64, Math.round(size.x / 6));
+        this._fieldCanvas.height = Math.max(48, Math.round(size.y / 6));
       }
     },
 
@@ -317,36 +329,30 @@
 
     _classifyAppearance: function (cell) {
       const rain = cell.rain_mm_hr;
-      const bt = cell.ir1_bt_k;
-      if (rain > 15 || bt < 218) {
+      const dens = cell.density_pct;
+      if (rain > 15) {
         return {
           tier: 'storm',
-          label: 'Heavy Storm Cell (Cumulonimbus)',
-          core: 'rgba(30, 41, 59, 0.76)',
-          mid: 'rgba(51, 65, 85, 0.56)',
-          edge: 'rgba(71, 85, 105, 0.0)',
-          shadow: 'rgba(15, 23, 42, 0.14)',
+          label: 'Heavy Rainband (Convective)',
+          rgb: [30, 41, 59],
+          coreAlpha: 0.56,
           hasRainStreaks: true,
         };
       }
-      if (rain >= 2.5 || bt < 228) {
+      if (rain >= 1.5 || dens >= 65) {
         return {
           tier: 'rain',
-          label: cell.altitude_hpa > 700 ? 'Low-Level Rain Cloud' : 'Mid-Level Rain Band',
-          core: 'rgba(100, 116, 139, 0.58)',
-          mid: 'rgba(148, 163, 184, 0.44)',
-          edge: 'rgba(148, 163, 184, 0.0)',
-          shadow: 'rgba(15, 23, 42, 0.09)',
-          hasRainStreaks: rain >= 6.0,
+          label: cell.altitude_hpa > 700 ? 'Low-Level Moisture Deck' : 'Mid-Level Cloud Band',
+          rgb: [71, 85, 105],
+          coreAlpha: 0.42,
+          hasRainStreaks: rain >= 2.5,
         };
       }
       return {
         tier: 'fair',
-        label: cell.altitude_hpa <= 600 ? 'High Wispy Cloud Layer' : 'Light Fair-Weather Cloud',
-        core: 'rgba(255, 255, 255, 0.52)',
-        mid: 'rgba(241, 245, 249, 0.34)',
-        edge: 'rgba(255, 255, 255, 0.0)',
-        shadow: 'rgba(15, 23, 42, 0.06)',
+        label: cell.altitude_hpa <= 450 ? 'High Cirrus Veil' : 'Scattered Fair Clouds',
+        rgb: [248, 250, 252],
+        coreAlpha: Math.min(0.46, 0.18 + (dens / 100) * 0.28),
         hasRainStreaks: false,
       };
     },
@@ -367,26 +373,41 @@
     },
 
     _updateDeckHint: function (zoom) {
-      if (!this._deckHint || !this._map || !this._visible || zoom < 15.0 || !this._currentCells.length) {
+      if (!this._deckHint || !this._map || !this._visible || !this._nowcast) {
         this._hideDeckHint();
         return;
       }
-      const center = this._map.getCenter();
-      let overheadCell = null;
-      let bestDist = Infinity;
-      for (let i = 0; i < this._currentCells.length; i++) {
-        const c = this._currentCells[i];
-        const distKm = haversineKm(c.lat, c.lon, center.lat, center.lng);
-        if (distKm <= c.radius_km * 1.8 && distKm < bestDist) {
-          bestDist = distKm;
-          overheadCell = c;
+      const fetchedIst = this._nowcast.fetched_at_ist || '';
+      const coverPct = Math.round(Number(this._nowcast.cloud_cover_pct ?? 0));
+      const fv = this._nowcast.fused_vector || {};
+      const windTxt = `${Math.round(Number(fv.speed_kmh ?? 0))} km/h ${fv.compass || ''}`.trim();
+
+      if (zoom >= 15.0 && this._currentCells.length) {
+        const center = this._map.getCenter();
+        let overheadCell = null;
+        let bestDist = Infinity;
+        for (let i = 0; i < this._currentCells.length; i++) {
+          const c = this._currentCells[i];
+          const distKm = haversineKm(c.lat, c.lon, center.lat, center.lng);
+          if (distKm <= c.radius_km * 1.4 && distKm < bestDist) {
+            bestDist = distKm;
+            overheadCell = c;
+          }
+        }
+        if (overheadCell) {
+          this._deckHint.textContent = `Below cloud deck (${Math.round(overheadCell.altitude_hpa)} hPa) — Zoom out to view cloud cover`;
+          this._deckHint.style.display = 'block';
+          this._deckHint.hidden = false;
+          return;
         }
       }
-      if (!overheadCell) {
-        this._hideDeckHint();
-        return;
+
+      if (!this._currentCells.length) {
+        this._deckHint.textContent = `Clear Sky • ${coverPct}% Cloud Cover · Updated ${fetchedIst || 'Live'} · Wind ${windTxt}`;
+      } else {
+        const srcTag = (this._nowcast.sources?.open_meteo?.status === 'live') ? 'Live Grid' : 'Cached Grid';
+        this._deckHint.textContent = `${srcTag} · Updated ${fetchedIst || 'Live'} · Cloud Cover: ${coverPct}% · Wind: ${windTxt}`;
       }
-      this._deckHint.textContent = `Below cloud deck (${Math.round(overheadCell.altitude_hpa)} hPa) — Zoom out to view cloud cover`;
       this._deckHint.style.display = 'block';
       this._deckHint.hidden = false;
     },
@@ -419,10 +440,19 @@
         return;
       }
 
-      const screenHits = [];
-      ctx.save();
-      ctx.globalAlpha = altitudeAlpha;
+      // Render smooth metaball cloud deck onto coarse offscreen canvas then bilinear upscale
+      const fCanvas = this._fieldCanvas;
+      const fCtx = this._fieldCtx;
+      const fw = fCanvas ? fCanvas.width : size.x;
+      const fh = fCanvas ? fCanvas.height : size.y;
+      const sx = fw / Math.max(1, size.x);
+      const sy = fh / Math.max(1, size.y);
 
+      if (fCtx) {
+        fCtx.clearRect(0, 0, fw, fh);
+      }
+
+      const screenHits = [];
       for (let i = 0; i < this._currentCells.length; i++) {
         const cell = this._currentCells[i];
         const pt = this._map.latLngToContainerPoint([cell.lat, cell.lon]);
@@ -431,92 +461,94 @@
         const pixelRadius = cell.radius_m / Math.max(0.01, metersPerPixel);
 
         if (
-          pt.x + pixelRadius * 1.6 < 0 ||
-          pt.y + pixelRadius * 1.6 < 0 ||
-          pt.x - pixelRadius * 1.6 > size.x ||
-          pt.y - pixelRadius * 1.6 > size.y
+          pt.x + pixelRadius * 1.5 < 0 ||
+          pt.y + pixelRadius * 1.5 < 0 ||
+          pt.x - pixelRadius * 1.5 > size.x ||
+          pt.y - pixelRadius * 1.5 > size.y
         ) {
           continue;
         }
 
         const style = this._classifyAppearance(cell);
-        const isHovered = this._hoveredCellId === cell.cell_id;
-
-        const speedMag = Math.max(0.5, Math.hypot(cell.u_ms, cell.v_ms));
+        const speedMag = Math.max(0.4, Math.hypot(cell.u_ms, cell.v_ms));
         const ux = cell.u_ms / speedMag;
         const uy = -cell.v_ms / speedMag;
 
-        screenHits.push({ cell, x: pt.x, y: pt.y, r: pixelRadius * 0.92, style });
+        screenHits.push({ cell, x: pt.x, y: pt.y, r: pixelRadius * 0.85, style, ux, uy, speedMag });
 
-        const shadowDx = Math.max(3, Math.min(18, pixelRadius * 0.05));
-        const shadowDy = Math.max(4, Math.min(22, pixelRadius * 0.07));
+        if (fCtx) {
+          const driftScale = Math.max(1.2, pixelRadius * 0.025);
+          const [r, g, b] = style.rgb;
+          for (let l = 0; l < cell.lobes.length; l++) {
+            const lb = cell.lobes[l];
+            const wave = Math.sin(this._driftPhaseSec * (0.32 + speedMag * 0.04) + lb.phase) * driftScale;
+            const cx = (pt.x + lb.dx * pixelRadius + ux * wave) * sx;
+            const cy = (pt.y + lb.dy * pixelRadius + uy * wave) * sy;
+            const rx = Math.max(4, lb.scaleX * pixelRadius * sx);
+            const ry = Math.max(3, lb.scaleY * pixelRadius * sy);
 
-        // 1. Soft ground shadow scaled proportionally to real geographic pixelRadius
-        for (let p = 0; p < Math.min(5, cell.puffs.length); p++) {
-          const pf = cell.puffs[p];
-          const px = pt.x + pf.dx * pixelRadius + shadowDx;
-          const py = pt.y + pf.dy * pixelRadius + shadowDy;
-          const pr = pf.rFrac * pixelRadius * 0.9;
-          const sg = ctx.createRadialGradient(px, py, pr * 0.1, px, py, pr);
-          sg.addColorStop(0, style.shadow);
-          sg.addColorStop(1, 'rgba(15, 23, 42, 0)');
-          ctx.fillStyle = sg;
-          ctx.beginPath();
-          ctx.arc(px, py, pr, 0, Math.PI * 2);
-          ctx.fill();
+            fCtx.save();
+            fCtx.translate(cx, cy);
+            fCtx.rotate(lb.rot);
+            fCtx.scale(1, ry / rx);
+            const grad = fCtx.createRadialGradient(0, 0, rx * 0.05, 0, 0, rx);
+            grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${style.coreAlpha})`);
+            grad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${style.coreAlpha * 0.52})`);
+            grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+            fCtx.fillStyle = grad;
+            fCtx.beginPath();
+            fCtx.arc(0, 0, rx, 0, Math.PI * 2);
+            fCtx.fill();
+            fCtx.restore();
+          }
         }
+      }
 
-        // 2. Organic multi-puff volumetric cloud mass proportional to pixelRadius
-        const driftScale = Math.max(1.5, pixelRadius * 0.035);
-        for (let p = 0; p < cell.puffs.length; p++) {
-          const pf = cell.puffs[p];
-          const driftWave = Math.sin(this._driftPhaseSec * (0.4 + speedMag * 0.05) + pf.phase) * driftScale;
-          const px = pt.x + pf.dx * pixelRadius + ux * driftWave;
-          const py = pt.y + pf.dy * pixelRadius + uy * driftWave;
-          const pr = pf.rFrac * pixelRadius;
+      ctx.save();
+      ctx.globalAlpha = altitudeAlpha;
 
-          const grad = ctx.createRadialGradient(px, py, pr * 0.08, px, py, pr);
-          grad.addColorStop(0, style.core);
-          grad.addColorStop(0.55, style.mid);
-          grad.addColorStop(1, style.edge);
+      // Bilinear-smoothed satellite cloud deck composite
+      if (fCanvas && screenHits.length) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.filter = 'blur(8px)';
+        ctx.drawImage(fCanvas, 0, 0, size.x, size.y);
+        ctx.filter = 'none';
+      }
 
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(px, py, pr, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        // 3. Wind-shear streamline wisps & storm rain streaks
-        const wispCount = style.hasRainStreaks ? 6 : 3;
-        ctx.strokeStyle = style.tier === 'storm' ? 'rgba(226, 232, 240, 0.36)' : 'rgba(29, 78, 216, 0.22)';
-        ctx.lineWidth = Math.max(0.8, Math.min(2.0, pixelRadius * 0.014));
+      // Wind-shear streamline wisps & subtle hover outline
+      for (let i = 0; i < screenHits.length; i++) {
+        const hit = screenHits[i];
+        const { cell, x, y, r, style, ux, uy, speedMag } = hit;
+        const wispCount = style.hasRainStreaks ? 4 : 2;
+        ctx.strokeStyle = style.tier === 'storm' ? 'rgba(226, 232, 240, 0.35)' : 'rgba(29, 78, 216, 0.20)';
+        ctx.lineWidth = Math.max(0.8, Math.min(1.8, r * 0.012));
         ctx.lineCap = 'round';
-        const streakLen = Math.max(6, Math.min(40, pixelRadius * 0.16));
+        const streakLen = Math.max(6, Math.min(34, r * 0.15));
 
         for (let w = 0; w < wispCount; w++) {
-          const offsetScale = ((w - (wispCount - 1) / 2) / wispCount) * pixelRadius * 0.72;
-          const cycle = (this._driftPhaseSec * (0.35 + speedMag * 0.04) + w * 0.37) % 1;
-          const travel = (cycle - 0.5) * pixelRadius * 0.85;
-          const sx = pt.x - uy * offsetScale + ux * travel;
-          const sy = pt.y + ux * offsetScale + uy * travel;
+          const offsetScale = ((w - (wispCount - 1) / 2) / wispCount) * r * 0.68;
+          const cycle = (this._driftPhaseSec * (0.32 + speedMag * 0.04) + w * 0.41) % 1;
+          const travel = (cycle - 0.5) * r * 0.78;
+          const wx = x - uy * offsetScale + ux * travel;
+          const wy = y + ux * offsetScale + uy * travel;
 
           ctx.save();
-          ctx.globalAlpha = altitudeAlpha * Math.sin(cycle * Math.PI) * 0.85;
+          ctx.globalAlpha = altitudeAlpha * Math.sin(cycle * Math.PI) * 0.72;
           ctx.beginPath();
-          ctx.moveTo(sx, sy);
-          ctx.lineTo(sx + ux * streakLen, sy + uy * streakLen);
+          ctx.moveTo(wx, wy);
+          ctx.lineTo(wx + ux * streakLen, wy + uy * streakLen);
           ctx.stroke();
           ctx.restore();
         }
 
-        // 4. Hover outline highlight when cursor inspects this cloud mass
-        if (isHovered && altitudeAlpha > 0.15) {
+        if (this._hoveredCellId === cell.cell_id && altitudeAlpha > 0.15) {
           ctx.save();
-          ctx.strokeStyle = 'rgba(29, 78, 216, 0.65)';
-          ctx.lineWidth = 1.6;
-          ctx.setLineDash([5, 4]);
+          ctx.strokeStyle = 'rgba(29, 78, 216, 0.55)';
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([4, 4]);
           ctx.beginPath();
-          ctx.arc(pt.x, pt.y, pixelRadius * 0.88, 0, Math.PI * 2);
+          ctx.arc(x, y, r * 0.75, 0, Math.PI * 2);
           ctx.stroke();
           ctx.restore();
         }
@@ -576,16 +608,20 @@
             : `Est. arrival in ~${Math.round(cell.arrival_eta_min)} min`;
       }
 
+      const dataSrc = this._nowcast?.data_source || 'Live Open-Meteo Spatial Grid';
+      const fetchedIst = this._nowcast?.fetched_at_ist || 'Live';
+
       this._tooltip.innerHTML = `
         <div class="ff-ct-title">${hit.style.label} • ${Math.round(cell.altitude_hpa)} hPa</div>
         <div class="ff-ct-row"><span>Movement</span><b>${cell.speed_kmh.toFixed(1)} km/h · Moving ${moveCompass} (${Math.round(cell.heading_deg)}°)</b></div>
         <div class="ff-ct-row"><span>Density &amp; Rain</span><b>${cell.density_pct}% Cover · ${cell.rain_mm_hr.toFixed(1)} mm/hr</b></div>
         <div class="ff-ct-eta">${etaLine}</div>
+        <div class="ff-ct-src">${escHtml(dataSrc)} · ${escHtml(fetchedIst)}</div>
       `;
 
       const mapSize = this._map.getSize();
       const left = Math.min(mapSize.x - 265, Math.max(12, cp.x + 16));
-      const top = Math.min(mapSize.y - 125, Math.max(64, cp.y - 18));
+      const top = Math.min(mapSize.y - 135, Math.max(64, cp.y - 18));
       this._tooltip.style.left = `${left}px`;
       this._tooltip.style.top = `${top}px`;
       this._tooltip.style.display = 'block';

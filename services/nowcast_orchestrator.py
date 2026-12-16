@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import ssl
 import time
 from typing import Any, Optional
 
@@ -13,6 +14,7 @@ from services.mosdac_client import MosdacClient
 from services.open_meteo_client import DEFAULT_LAT, DEFAULT_LON, OpenMeteoClient
 
 logger = logging.getLogger("floodforge.orchestrator")
+_SHARED_SSL_CONTEXT = ssl.create_default_context()
 
 
 class NowcastOrchestrator:
@@ -55,9 +57,15 @@ class NowcastOrchestrator:
                 if cached and (time.monotonic() - cached[0]) < self.cache_ttl_sec:
                     return cached[1]
 
-            async with httpx.AsyncClient(follow_redirects=True) as shared_client:
+            async with httpx.AsyncClient(
+                follow_redirects=True, verify=_SHARED_SSL_CONTEXT
+            ) as shared_client:
                 steering_task = self.open_meteo.fetch_steering_winds(
-                    target_lat, target_lon, client=shared_client
+                    target_lat,
+                    target_lon,
+                    client=shared_client,
+                    include_spatial_grid=True,
+                    bypass_cache=bypass_cache,
                 )
                 mosdac_task = self.mosdac.fetch_cloud_motion(
                     target_lat, target_lon, client=shared_client

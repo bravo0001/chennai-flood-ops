@@ -361,24 +361,15 @@ class MosdacClient:
                     exc,
                 )
 
-        # Graceful HDF5 simulator fallback (exercises exact HDF5/xarray parser pipeline)
-        sim_obs = now_utc - timedelta(minutes=12)
-        sim_bytes = self._build_simulated_hdf5(target_lat, target_lon)
-        sim_dataset = "3SIMG_L2B_AMV (SIMULATED_HDF5)"
-        cells = self.parse_insat_bytes(
-            sim_bytes,
-            bbox=bbox,
-            observed_at=sim_obs,
-            source_status="fallback",
-            dataset_id=sim_dataset,
-        )
+        # Never fabricate static Bay of Bengal storm cells when live MOSDAC granules are unavailable.
+        # Downstream fusion uses the live 36-point Open-Meteo spatial grid (empty array on clear sky).
         return MosdacCloudPayload(
             lat=target_lat,
             lon=target_lon,
             bbox=bbox,
-            observed_at=sim_obs,
-            age_minutes=12.0,
+            observed_at=now_utc,
+            age_minutes=120.0,
             source_status="fallback",
-            dataset_id=sim_dataset,
-            cells=cells,
+            dataset_id="MOSDAC_UNAVAILABLE (LIVE_GRID_ONLY)",
+            cells=[],
         )

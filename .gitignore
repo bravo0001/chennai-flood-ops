@@ -3,4 +3,5 @@ __pycache__/
 .venv/
 .env
 cache/
+static/uploads/proofs/*.jpg
 southern-zone-latest.osm.pbf

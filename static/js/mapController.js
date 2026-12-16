@@ -66,6 +66,8 @@ export class MapController {
     this.roadGeoLayer = null;
     this.roadSubLayers = [];
     this.hoveredLayer = null;
+    this.selectedRoadFeat = null;
+    this.selectedRoadLayer = null;
     this.hospitals = [];
     this.blockedManholes = [];
     this.totalManholes = 223275;
@@ -652,34 +654,127 @@ export class MapController {
 
   clearRoadHighlight(layer) {
     if (this.hoveredLayer === layer) {
-      layer.setStyle(this.computeRoadStyle(layer.feature));
+      if (layer === this.selectedRoadLayer) {
+        layer.setStyle({ weight: 5.5, color: '#1D4ED8', opacity: 0.96 });
+      } else {
+        layer.setStyle(this.computeRoadStyle(layer.feature));
+      }
       this.hoveredLayer = null;
     }
   }
 
-  highlightRoad(feat, layer, openDrawer) {
-    if (this.hoveredLayer && this.roadGeoLayer) {
-      const prevStyle = this.computeRoadStyle(this.hoveredLayer.feature);
-      this.hoveredLayer.setStyle(prevStyle);
+  clearSelectedRoad() {
+    if (this.selectedRoadLayer) {
+      const prev = this.selectedRoadLayer;
+      this.selectedRoadLayer = null;
+      this.selectedRoadFeat = null;
+      prev.setStyle(this.computeRoadStyle(prev.feature));
     }
-    this.hoveredLayer = layer;
-    layer.setStyle({ weight: 5, color: '#2563EB', opacity: 0.92 });
+  }
+
+  _buildRoadAuditInfo(feat, layer) {
+    const p = feat.properties || {};
+    const { rainIntensity, durationMin, drainFactor } = this.simParams;
+    const elev = Math.max(1.0, parseFloat(p.elevation_msl ?? 4.0));
+    const runoffCoeff = parseFloat(p.runoff_coeff ?? 0.75);
+    const hw = String(p.highway || '').toLowerCase();
+    const localBlocked = this._hasNearbyBlockedManhole(feat.geometry?.coordinates);
+
+    let flowLabel = 'Flat / Water Accumulation Zone';
+    if (localBlocked) flowLabel = 'Backflow / Accumulation Zone';
+    else if (elev >= 7.0) flowLabel = 'Fast Gravity Runoff Slope';
+    else if (elev >= 4.0) flowLabel = 'Moderate Runoff Gradient';
+
+    let surfaceMaterial = 'Semi-Paved Urban Street';
+    if (runoffCoeff >= 0.85 || hw === 'primary' || hw === 'trunk' || hw === 'secondary') {
+      surfaceMaterial = 'Impervious Asphalt Arterial';
+    } else if (runoffCoeff < 0.68 || hw === 'track' || hw === 'unclassified') {
+      surfaceMaterial = 'Pervious / Residential Lane';
+    }
+
+    if (typeof p._effectiveLps !== 'number') {
+      this.computeRoadStyle(feat);
+    }
+    const d = Number(p._liveDepth ?? 0.0);
+    const intakeLps = Number(p._effectiveLps ?? 3.5);
+    const clearMins = Number(p._clearanceMins ?? 0);
+    const boundsCenter = layer ? layer.getBounds().getCenter() : { lat: feat._midLat || 13.0418, lng: feat._midLon || 80.2341 };
+
+    return {
+      fid: Number.isInteger(feat._ffFid) ? feat._ffFid : null,
+      name: p.name || p.highway || 'Urban Corridor',
+      elevation_msl: Math.round(elev * 10) / 10,
+      flow_label: flowLabel,
+      surface: surfaceMaterial,
+      intake_lps: Math.round(intakeLps * 10) / 10,
+      depth_cm: Math.round(d * 10) / 10,
+      clearance_mins: clearMins,
+      local_blocked: localBlocked,
+      rain_intensity: rainIntensity,
+      duration_min: durationMin,
+      drain_factor: drainFactor,
+      lat: boundsCenter.lat,
+      lon: boundsCenter.lng,
+    };
+  }
+
+  highlightRoad(feat, layer, openDrawer) {
+    if (this.hoveredLayer && this.hoveredLayer !== this.selectedRoadLayer && this.roadGeoLayer) {
+      this.hoveredLayer.setStyle(this.computeRoadStyle(this.hoveredLayer.feature));
+    }
+    if (openDrawer) {
+      if (this.selectedRoadLayer && this.selectedRoadLayer !== layer) {
+        this.selectedRoadLayer.setStyle(this.computeRoadStyle(this.selectedRoadLayer.feature));
+      }
+      this.selectedRoadFeat = feat;
+      this.selectedRoadLayer = layer;
+      layer.setStyle({ weight: 5.5, color: '#1D4ED8', opacity: 0.96 });
+    } else {
+      this.hoveredLayer = layer;
+      if (layer !== this.selectedRoadLayer) {
+        layer.setStyle({ weight: 5, color: '#2563EB', opacity: 0.92 });
+      }
+    }
 
     const p = feat.properties || {};
     const d = p._liveDepth || 0.0;
-    const lbl = d > 7.0 ? 'Flooded – Avoid' : (d >= 2.5 ? 'Drive with Care' : 'Safe to Drive');
-    layer.bindTooltip(`${p.name || 'Street'} · ${lbl}`, { sticky: true, direction: 'top' }).openTooltip();
+    const lbl = d > 7.0 ? 'Severe Flooding (>7cm)' : (d >= 1.5 ? 'Caution (1.5–7cm)' : 'Clear (<1.5cm)');
+    layer.bindTooltip(`${p.name || 'Street'} · ${d.toFixed(1)} cm · ${lbl}`, { sticky: true, direction: 'top' }).openTooltip();
 
-    const boundsCenter = layer.getBounds().getCenter();
     if (this.onRoadInspect) {
-      this.onRoadInspect({
-        fid: Number.isInteger(feat._ffFid) ? feat._ffFid : null,
-        name: p.name || p.highway || 'Local Street',
-        depth_cm: d,
-        lat: boundsCenter.lat,
-        lon: boundsCenter.lng,
-      }, openDrawer);
+      this.onRoadInspect(this._buildRoadAuditInfo(feat, layer), openDrawer, false);
     }
+  }
+
+  refreshSelectedRoad() {
+    if (!this.selectedRoadFeat || !this.selectedRoadLayer || !this.onRoadInspect) return;
+    this.selectedRoadLayer.setStyle({ weight: 5.5, color: '#1D4ED8', opacity: 0.96 });
+    this.onRoadInspect(this._buildRoadAuditInfo(this.selectedRoadFeat, this.selectedRoadLayer), true, true);
+  }
+
+  selectSampleStreetNearUser() {
+    if (!this.roadSubLayers.length) return false;
+    const u = this.userLocation || { lat: 13.0418, lon: 80.2341 };
+    let best = null;
+    let bestScore = -Infinity;
+    for (let i = 0; i < this.roadSubLayers.length; i++) {
+      const item = this.roadSubLayers[i];
+      if (item.feat._midLat === undefined) continue;
+      const distKm = Math.hypot((item.feat._midLat - u.lat) * 111.0, (item.feat._midLon - u.lon) * 108.0);
+      if (distKm > 1.8) continue;
+      const d = Number(item.feat.properties?._liveDepth || 0);
+      const score = d * 10 - distKm;
+      if (score > bestScore) {
+        bestScore = score;
+        best = item;
+      }
+    }
+    if (!best) best = this.roadSubLayers[0];
+    if (best) {
+      this.highlightRoad(best.feat, best.layer, true);
+      return true;
+    }
+    return false;
   }
 
   _hasNearbyBlockedManhole(coords) {
@@ -809,8 +904,14 @@ export class MapController {
         const { feat, layer } = this.roadSubLayers[i];
         const d = Number(depthsMap[String(i)] || 0);
         feat.properties._liveDepth = d;
-        if (layer !== this.hoveredLayer) {
+        if (layer !== this.hoveredLayer && layer !== this.selectedRoadLayer) {
           layer.setStyle(this._styleForDepth(feat, d));
+        }
+        if (d > 0) {
+          const lps = Math.max(0.4, Number(feat.properties?._effectiveLps || 3.5));
+          feat.properties._clearanceMins = Math.round(((d / 0.1) * 1200.0) / lps / 60.0);
+        } else {
+          feat.properties._clearanceMins = 0;
         }
         if (d > 7.0 && hotspots.length < 35 && feat._midLat !== undefined) {
           hotspots.push({
@@ -844,7 +945,7 @@ export class MapController {
         feat.properties._liveDepth = d;
         feat.properties._effectiveLps = cached.lps[i];
         feat.properties._clearanceMins = cached.clear[i];
-        if (layer !== this.hoveredLayer) {
+        if (layer !== this.hoveredLayer && layer !== this.selectedRoadLayer) {
           layer.setStyle(this._styleForDepth(feat, d));
         }
       }
@@ -858,7 +959,7 @@ export class MapController {
     for (let i = 0; i < n; i++) {
       const { feat, layer } = this.roadSubLayers[i];
       const style = this.computeRoadStyle(feat);
-      if (layer !== this.hoveredLayer) layer.setStyle(style);
+      if (layer !== this.hoveredLayer && layer !== this.selectedRoadLayer) layer.setStyle(style);
       const d = feat.properties._liveDepth || 0;
       depths[i] = d;
       lps[i] = feat.properties._effectiveLps || 0;

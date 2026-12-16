@@ -115,12 +115,33 @@ class NowcastFusionEngine:
         target_lon = steering.lon
 
         w_mosdac, w_meteo = compute_time_decay_weights(mosdac.age_minutes)
+        if not mosdac.cells:
+            w_mosdac, w_meteo = 0.0, 1.0
+
+        grid_pts = steering.spatial_grid_points or []
+        avg_cloud_pct = (
+            round(sum(p.cloud_cover_pct for p in grid_pts) / len(grid_pts), 1)
+            if grid_pts
+            else round(
+                max(
+                    steering.cloud_cover_total_pct,
+                    0.5 * steering.cloud_cover_low_pct
+                    + 0.35 * steering.cloud_cover_mid_pct
+                    + 0.15 * steering.cloud_cover_high_pct,
+                ),
+                1,
+            )
+        )
+        max_cloud_pct = (
+            round(max(p.cloud_cover_pct for p in grid_pts), 1) if grid_pts else avg_cloud_pct
+        )
 
         fused_cells: list[dict[str, Any]] = []
         weighted_u_sum = 0.0
         weighted_v_sum = 0.0
         total_cell_weight = 0.0
 
+        # 1. Prefer live MOSDAC INSAT cells when live telemetry exists
         for cell in mosdac.cells:
             steer_u, steer_v, steer_layer = correlate_steering_wind(cell.altitude_hpa, steering)
             u_fused = (w_mosdac * cell.u_ms) + (w_meteo * steer_u)
@@ -132,7 +153,6 @@ class NowcastFusionEngine:
                 cell.lat, cell.lon, u_fused, v_fused, target_lat, target_lon
             )
 
-            # Weight closer cells higher in the aggregate target vector
             spatial_w = 1.0 / (1.0 + (dist0_km / 25.0) ** 2)
             weighted_u_sum += u_fused * spatial_w
             weighted_v_sum += v_fused * spatial_w
@@ -151,8 +171,73 @@ class NowcastFusionEngine:
                     "initial_dist_km": round(dist0_km, 2),
                     "arrival_eta_min": eta_min,
                     "convective_rain_mm_hr": _ir1_rain_rate_mm_hr(cell.ir1_bt_k),
+                    "density": round(max(0.25, avg_cloud_pct / 100.0), 3),
+                    "density_pct": round(avg_cloud_pct, 1),
+                    "rain_mm_hr": round(steering.surface_precip_mm_hr, 2),
+                    "radius_m": 10500.0,
                 }
             )
+
+        # 2. Construct real spatial cloud cells from the 36-point Open-Meteo grid (ONLY where cloud_cover >= 15% or rain > 0)
+        cloudy_grid_pts = [
+            p for p in grid_pts if p.cloud_cover_pct >= 15.0 or p.precipitation_mm_hr > 0.0
+        ]
+        if not fused_cells and cloudy_grid_pts:
+            for p in cloudy_grid_pts:
+                if p.altitude_hpa > 700.0:
+                    u_fused = 0.85 * p.wind_850hpa.u_ms + 0.15 * steering.wind_500hpa.u_ms
+                    v_fused = 0.85 * p.wind_850hpa.v_ms + 0.15 * steering.wind_500hpa.v_ms
+                    steer_layer = "850hPa"
+                else:
+                    u_fused = 0.70 * steering.wind_500hpa.u_ms + 0.30 * p.wind_850hpa.u_ms
+                    v_fused = 0.70 * steering.wind_500hpa.v_ms + 0.30 * p.wind_850hpa.v_ms
+                    steer_layer = "500hPa"
+
+                f_speed_ms, f_bearing, f_heading = uv_to_met(u_fused, v_fused)
+                dist0_km = haversine_km(p.lat, p.lon, target_lat, target_lon)
+                eta_min = _estimate_arrival_eta_min(
+                    p.lat, p.lon, u_fused, v_fused, target_lat, target_lon
+                )
+
+                spatial_w = (p.cloud_cover_pct / 100.0 + 0.2) / (1.0 + (dist0_km / 25.0) ** 2)
+                weighted_u_sum += u_fused * spatial_w
+                weighted_v_sum += v_fused * spatial_w
+                total_cell_weight += spatial_w
+
+                density = round(min(1.0, max(0.15, p.cloud_cover_pct / 100.0)), 3)
+                # Map density & precipitation to realistic IR1 brightness temperature proxy
+                ir1_proxy = round(max(205.0, 248.0 - density * 24.0 - min(20.0, p.precipitation_mm_hr * 1.1)), 1)
+                synth_cell = CloudMotionCell(
+                    cell_id=p.grid_id,
+                    lat=p.lat,
+                    lon=p.lon,
+                    u_ms=round(u_fused, 4),
+                    v_ms=round(v_fused, 4),
+                    speed_ms=round(f_speed_ms, 3),
+                    direction_deg=round(f_bearing, 1),
+                    altitude_hpa=p.altitude_hpa,
+                    ir1_bt_k=ir1_proxy,
+                    dataset="OPEN_METEO_SPATIAL_GRID_6x6",
+                )
+                fused_cells.append(
+                    {
+                        "cell": synth_cell,
+                        "u_fused": u_fused,
+                        "v_fused": v_fused,
+                        "speed_ms": round(f_speed_ms, 2),
+                        "speed_kmh": round(f_speed_ms * 3.6, 1),
+                        "bearing_deg": round(f_bearing, 1),
+                        "heading_deg": round(f_heading, 1),
+                        "steering_layer": steer_layer,
+                        "initial_dist_km": round(dist0_km, 2),
+                        "arrival_eta_min": eta_min,
+                        "convective_rain_mm_hr": p.precipitation_mm_hr,
+                        "density": density,
+                        "density_pct": round(p.cloud_cover_pct, 1),
+                        "rain_mm_hr": p.precipitation_mm_hr,
+                        "radius_m": round(9500.0 + density * 4500.0, 1),
+                    }
+                )
 
         if total_cell_weight > 0.0:
             agg_u = weighted_u_sum / total_cell_weight
@@ -164,7 +249,7 @@ class NowcastFusionEngine:
         agg_speed_ms, agg_bearing, agg_heading = uv_to_met(agg_u, agg_v)
         compass = COMPASS_DIRS[round(agg_bearing / 45.0) % 8]
 
-        # Build Lagrangian advection trajectory for +15 .. +120 mins
+        # Build Lagrangian advection trajectory for +15 .. +180 mins
         trajectory: list[dict[str, Any]] = []
         cloud_cover_factor = (
             0.5 * (steering.cloud_cover_low_pct / 100.0)
@@ -198,9 +283,15 @@ class NowcastFusionEngine:
                         "u_ms": round(fc["u_fused"], 3),
                         "v_ms": round(fc["v_fused"], 3),
                         "speed_ms": fc["speed_ms"],
+                        "speed_kmh": fc["speed_kmh"],
+                        "bearing_deg": fc["bearing_deg"],
                         "heading_deg": fc["heading_deg"],
                         "distance_to_target_km": round(p_dist_km, 2),
                         "ir1_bt_k": c.ir1_bt_k,
+                        "density": fc["density"],
+                        "density_pct": fc["density_pct"],
+                        "rain_mm_hr": fc["rain_mm_hr"],
+                        "radius_m": fc["radius_m"],
                     }
                 )
 
@@ -232,7 +323,7 @@ class NowcastFusionEngine:
                 }
             )
 
-        # Current/origin cell snapshots for map visualization
+        # Current/origin cell snapshots for map visualization (empty on clear sky!)
         active_cells_snapshot = [
             {
                 "cell_id": fc["cell"].cell_id,
@@ -247,6 +338,10 @@ class NowcastFusionEngine:
                 "bearing_deg": fc["bearing_deg"],
                 "heading_deg": fc["heading_deg"],
                 "ir1_bt_k": fc["cell"].ir1_bt_k,
+                "density": fc["density"],
+                "density_pct": fc["density_pct"],
+                "rain_mm_hr": fc["rain_mm_hr"],
+                "radius_m": fc["radius_m"],
                 "initial_dist_km": fc["initial_dist_km"],
                 "arrival_eta_min": fc["arrival_eta_min"],
             }
@@ -257,15 +352,34 @@ class NowcastFusionEngine:
         next_arrival_eta = min(all_etas) if all_etas else None
         peak_rain = max([steering.surface_precip_mm_hr] + [step["est_rain_mm_hr"] for step in trajectory])
 
-        if peak_rain >= 15.0:
-            condition = "Heavy Convective Rainband Approaching"
-        elif peak_rain >= 2.5 or next_arrival_eta is not None:
-            condition = "Active Monsoon Cloud Advection"
+        if not active_cells_snapshot and peak_rain <= 0.0:
+            data_source = f"Clear Sky — {int(round(avg_cloud_pct))}% Cloud Cover"
+            condition = f"Clear Sky • {int(round(avg_cloud_pct))}% Cloud Cover (Live)"
         else:
-            condition = "Overcast / Light Drift"
+            rv_tag = " + RainViewer" if steering.rainviewer.get("available") else ""
+            if steering.source_status == "live":
+                data_source = f"Live Open-Meteo Spatial Grid + MOSDAC{rv_tag}"
+            else:
+                data_source = f"Offline Fallback — {int(round(avg_cloud_pct))}% Cloud Cover"
+            if peak_rain >= 15.0:
+                condition = "Heavy Convective Rainband Approaching"
+            elif peak_rain >= 2.5 or next_arrival_eta is not None:
+                condition = "Active Cloud & Wind Advection"
+            else:
+                condition = f"Scattered Clouds • {int(round(avg_cloud_pct))}% Cover"
 
         return {
             "generated_at": now_utc.isoformat(),
+            "fetched_at_ist": steering.fetched_at_ist,
+            "data_source": data_source,
+            "cloud_cover_pct": avg_cloud_pct,
+            "spatial_grid_summary": {
+                "grid_points": len(grid_pts),
+                "cloudy_points": len(cloudy_grid_pts),
+                "avg_cloud_cover_pct": avg_cloud_pct,
+                "max_cloud_cover_pct": max_cloud_pct,
+                "rainviewer": steering.rainviewer,
+            },
             "location": {"lat": round(target_lat, 5), "lon": round(target_lon, 5)},
             "fused_vector": {
                 "speed_ms": round(agg_speed_ms, 2),
@@ -288,11 +402,13 @@ class NowcastFusionEngine:
                 "open_meteo": {
                     "status": steering.source_status,
                     "fetched_at": steering.fetched_at.isoformat(),
+                    "fetched_at_ist": steering.fetched_at_ist,
                     "weight": w_meteo,
                     "temp_c": steering.temp_c,
                     "humidity_pct": steering.humidity_pct,
                     "precipitation_mm_hr": steering.surface_precip_mm_hr,
                     "cloud_cover_pct": {
+                        "total": avg_cloud_pct,
                         "low": steering.cloud_cover_low_pct,
                         "mid": steering.cloud_cover_mid_pct,
                         "high": steering.cloud_cover_high_pct,
@@ -325,6 +441,7 @@ class NowcastFusionEngine:
                 "next_arrival_eta_min": next_arrival_eta,
                 "condition": condition,
             },
+            "cloud_cells": active_cells_snapshot,
             "active_cells": active_cells_snapshot,
             "trajectory": trajectory,
         }

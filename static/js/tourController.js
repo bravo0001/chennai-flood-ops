@@ -4,6 +4,7 @@
  */
 
 export const TOUR_STORAGE_KEY = 'floodforge_tour_completed';
+export const WELCOME_STORAGE_KEY = 'floodforge_welcome_seen';
 
 function ensurePanelExpanded(el) {
   if (!el) return;
@@ -58,6 +59,12 @@ export function initFloodForgeTour({
       const tabBtn = document.querySelector(`.tab-btn[data-tab="${stepMeta.adminTab}"]`);
       if (tabBtn && !tabBtn.classList.contains('active')) {
         tabBtn.click();
+      }
+    }
+    if (stepMeta.ensureSampleStreet) {
+      const card = document.getElementById('street-card');
+      if (card && card.hidden && mapController?.selectSampleStreetNearUser) {
+        mapController.selectSampleStreetNearUser();
       }
     }
     if (stepMeta.targetSelector) {
@@ -154,55 +161,67 @@ export function initFloodForgeTour({
 
     const citizenSteps = [
       {
-        element: null,
+        element: firstAvailableSelector(['#citizen-area-status', '.tactical-header']),
+        meta: { targetSelector: '#citizen-area-status' },
         popover: {
-          title: '🌊 Welcome to FloodForge',
+          title: '🌦️ Live Area Status & City Selector',
           description:
-            'Your everyday flood-safe travel companion. Check local road safety, find flood-free directions to nearby open hospitals, and report waterlogging in seconds.',
-          side: 'over',
+            'Displays real-time spatial weather conditions, live cloud cover percentage, and flood warnings across Chennai (or switch cities anytime from the top-left selector).',
+          side: 'bottom',
           align: 'center',
         },
       },
       {
-        element: firstAvailableSelector(['#citizen-zone-card', '#left-command-dock']),
-        meta: { targetSelector: '#citizen-zone-card' },
+        element: firstAvailableSelector(['#btn-recenter', '#citizen-zone-card', '#left-command-dock']),
+        meta: { targetSelector: '#btn-recenter' },
         popover: {
-          title: '📍 Your Neighborhood & 2 km Safety Check',
+          title: '📍 2 km Safety Zone & GPS Re-Center Button',
           description:
-            'Select your neighborhood or tap "Use My Location" to instantly check road safety, nearby open hospitals, and any reported drain issues within 2 km of you.',
-          side: 'right',
-          align: 'start',
+            'Your map isolates local drains, flood hazards, and open hospitals inside a 2 km neighborhood safety ring. Tap this GPS target button anytime to re-center on your location.',
+          side: 'left',
+          align: 'end',
         },
       },
       {
         element: firstAvailableSelector(['#routing-widget-card', '#left-command-dock']),
         meta: { targetSelector: '#routing-widget-card' },
         popover: {
-          title: '🧭 Find Flood-Safe Directions',
+          title: '🚑 Safe Evacuation & Hospital Routing',
           description:
-            'Enter your Start and Destination (or tap "Route to Nearest Safe Hospital") and click "Get Safe Directions" to automatically detour around flooded streets.',
+            'Search any Start & Destination—or tap "Route to Nearest Safe Hospital"—to compute an elevation-aware A* route that automatically detours around flooded corridors.',
           side: 'right',
           align: 'center',
         },
       },
       {
-        element: firstAvailableSelector(['#citizen-hospitals-card', '#left-command-dock']),
-        meta: { targetSelector: '#citizen-hospitals-card' },
+        element: firstAvailableSelector(['#layers-fab-wrap', '#btn-map-layers']),
+        meta: { targetSelector: '#layers-fab-wrap' },
         popover: {
-          title: '🏥 Top 5 Nearby Open Hospitals',
+          title: '🗂️ Floating Map Layers Control',
           description:
-            'See the nearest hospitals with clear road-access status ("Open & Accessible" vs. "Waterlogged Approach") and tap "Go" for instant safe directions.',
-          side: 'right',
-          align: 'center',
+            'Toggle Flooded Roads, Nearby Drains & Manholes, Hospitals, and Live Rain Clouds (which render via a continuous bilinear canvas and fade gently when zooming down to street view).',
+          side: 'left',
+          align: 'start',
+        },
+      },
+      {
+        element: firstAvailableSelector(['#street-card', '#map']),
+        meta: { targetSelector: '#street-card', ensureSampleStreet: true },
+        popover: {
+          title: '📊 Street Telemetry & Hydraulic Audit Card',
+          description:
+            'Tap any road to inspect Sea Level Elev (m MSL), Water Flow, Surface Material, Inlet Intake (L/sec), Water Depth, and Est. Clearance Time—or exclude/report the street right from here.',
+          side: 'left',
+          align: 'start',
         },
       },
       {
         element: firstAvailableSelector(['.bottom-timeline-bar', '.timeline-card']),
         meta: { targetSelector: '.bottom-timeline-bar' },
         popover: {
-          title: '⏱️ Rain & Flood Forecast (Next 3 Hours)',
+          title: '⏱️ 0–3 Hour Forecast Scrubber (Now to 3 hrs)',
           description:
-            'Slide from Now up to In 3 hrs (or press Play) to preview upcoming rain and make sure your route stays clear before you leave.',
+            'Scrub forward up to 180 minutes (or press Play) to watch projected cloud advection and see road water depths update live before you travel.',
           side: 'top',
           align: 'center',
         },
@@ -211,20 +230,20 @@ export function initFloodForgeTour({
         element: firstAvailableSelector(['#btn-open-report-modal', '#left-command-dock']),
         meta: { targetSelector: '#btn-open-report-modal' },
         popover: {
-          title: '🚨 Report Flooding or a Blocked Drain',
+          title: '📸 On-Site Camera Reporting (50 m Geofence)',
           description:
-            'Spot waterlogging or an open drain on your street? Tap here for a quick 3-step report—or tap any road on the map to mark "Avoid This Street in Route".',
+            'Citizens standing within 50 m of a blocked drain capture a live camera photo (gallery uploads blocked) to trigger immediate municipal dispatch and A* traffic rerouting.',
           side: 'right',
           align: 'end',
         },
       },
       {
-        element: firstAvailableSelector(['.portal-switch'], '.tactical-header'),
-        meta: { targetSelector: '.portal-switch' },
+        element: firstAvailableSelector(['#btn-rewards-wallet', '.header-right', '.portal-switch']),
+        meta: { targetSelector: '.header-right' },
         popover: {
-          title: '🛠️ Municipal Command Center (Evaluators & Engineers)',
+          title: '🎁 Verified Citizen Credits & Municipal Admin',
           description:
-            'Need city-wide 74k road hydraulics, 223k drainage inlets, ISRO MOSDAC telemetry, or cloudburst simulation sliders? Open Municipal Admin anytime from here.',
+            'Sign in once to earn +50 Civic Credits per verified report and redeem single-use coupons at shops within 2 km—or switch to Municipal Admin for full city simulation controls.',
           side: 'bottom',
           align: 'end',
         },
@@ -307,7 +326,63 @@ export function initFloodForgeTour({
 
   triggerBtn?.addEventListener('click', () => startTour(true));
 
-  function scheduleAutoTour() {
+  // --- First-Time Visitor Welcome & Complete Feature Overview Modal ---
+  const welcomeBackdrop = document.getElementById('welcome-overview-backdrop');
+  const brandWelcomeBtn = document.getElementById('btn-brand-welcome');
+  const guideBtn = document.getElementById('btn-welcome-guide');
+  const closeWelcomeBtn = document.getElementById('btn-close-welcome-modal');
+  const continueBtn = document.getElementById('btn-welcome-continue');
+  const startTourFromWelcomeBtn = document.getElementById('btn-welcome-start-tour');
+
+  function markWelcomeSeen() {
+    try {
+      localStorage.setItem(WELCOME_STORAGE_KEY, 'true');
+    } catch {
+      /* ignore storage errors */
+    }
+  }
+
+  function openWelcomeModal() {
+    if (welcomeBackdrop) welcomeBackdrop.hidden = false;
+  }
+
+  function closeWelcomeModal({ markTourDone = false } = {}) {
+    markWelcomeSeen();
+    if (markTourDone) markCompleted();
+    if (welcomeBackdrop) welcomeBackdrop.hidden = true;
+  }
+
+  brandWelcomeBtn?.addEventListener('click', openWelcomeModal);
+  guideBtn?.addEventListener('click', openWelcomeModal);
+  closeWelcomeBtn?.addEventListener('click', () => closeWelcomeModal({ markTourDone: true }));
+  continueBtn?.addEventListener('click', () => closeWelcomeModal({ markTourDone: true }));
+  welcomeBackdrop?.addEventListener('click', e => {
+    if (e.target === welcomeBackdrop) closeWelcomeModal({ markTourDone: true });
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && welcomeBackdrop && !welcomeBackdrop.hidden) {
+      closeWelcomeModal({ markTourDone: true });
+    }
+  });
+  startTourFromWelcomeBtn?.addEventListener('click', () => {
+    closeWelcomeModal({ markTourDone: false });
+    startTour(true);
+  });
+
+  function initWelcomeAndAutoTour() {
+    if (portal === 'citizen' && welcomeBackdrop) {
+      let welcomeSeen = false;
+      try {
+        welcomeSeen = Boolean(localStorage.getItem(WELCOME_STORAGE_KEY));
+      } catch {
+        welcomeSeen = false;
+      }
+      if (!welcomeSeen) {
+        openWelcomeModal();
+        return;
+      }
+    }
+
     let alreadyCompleted = false;
     try {
       alreadyCompleted = Boolean(localStorage.getItem(TOUR_STORAGE_KEY));
@@ -351,7 +426,10 @@ export function initFloodForgeTour({
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', scheduleAutoTour, { once: true });
+    document.addEventListener('DOMContentLoaded', initWelcomeAndAutoTour, { once: true });
+  } else {
+    initWelcomeAndAutoTour();
+  }
   } else {
     scheduleAutoTour();
   }

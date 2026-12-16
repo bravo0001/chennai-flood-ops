@@ -5,8 +5,8 @@ import asyncio
 import glob
 import math
 import os
+from pathlib import Path
 import re
-import statistics
 import sys
 import time
 from typing import Any
@@ -95,14 +95,86 @@ def test_drainage_rainfall_coupling():
 
 
 def test_nowcast_timeline_and_fallback():
-    """Test Case 2: 0-3 hour (+180m) nowcast progression & <200ms graceful upstream failure fallback."""
+    """Test Case 2: 0-3h (+180m) spatial grid nowcast, clear-sky zero-fake-clouds check & <200ms fallback."""
     t0 = time.perf_counter()
     res = client.get("/api/nowcast", params={"lat": 13.0827, "lon": 80.2707})
     LATENCY_SAMPLES["nowcast_ms"].append((time.perf_counter() - t0) * 1000.0)
     assert res.status_code == 200
     data = res.json()
+    assert data.get("fetched_at_ist"), "Expected explicit fetched_at_ist timestamp"
+    assert "data_source" in data and "cloud_cells" in data
     horizons = [step["horizon_min"] for step in data["trajectory"]]
     assert 15 in horizons and 120 in horizons and 180 in horizons, f"Expected 0-3h (+180m) horizons, got {horizons}"
+
+    # Verify true clear-sky behavior on 36-point spatial grid (zero fake static ocean clouds)
+    async def run_clear_vs_cloudy_grid() -> tuple[dict[str, Any], dict[str, Any]]:
+        om = OpenMeteoClient()
+        mosdac = MosdacClient(username="", password="")
+        imd = IMDChennaiClient()
+        orch = NowcastOrchestrator(open_meteo_client=om, mosdac_client=mosdac, imd_client=imd)
+        now_iso = time.strftime("%Y-%m-%dT%H:00")
+
+        class _FakeResp:
+            def __init__(self, payload: Any) -> None:
+                self.status_code = 200
+                self._payload = payload
+
+            def raise_for_status(self) -> None:
+                return None
+
+            def json(self) -> Any:
+                return self._payload
+
+        def make_grid_handler(cloud_pct: float, precip: float):
+            async def _fake_get(self_client: Any, url: str, *args: Any, **kwargs: Any):
+                params = kwargs.get("params") or {}
+                lats_param = str(params.get("latitude", ""))
+                if "," in lats_param:
+                    n = len(lats_param.split(","))
+                    return _FakeResp([
+                        {
+                            "latitude": 12.75 + (i // 6) * 0.14,
+                            "longitude": 79.95 + (i % 6) * 0.14,
+                            "hourly": {
+                                "time": [now_iso],
+                                "cloud_cover": [cloud_pct],
+                                "cloud_cover_low": [cloud_pct],
+                                "cloud_cover_mid": [0.0],
+                                "cloud_cover_high": [0.0],
+                                "precipitation": [precip],
+                                "rain": [precip],
+                                "wind_speed_10m": [3.5],
+                                "wind_direction_10m": [55.0],
+                                "wind_speed_850hPa": [5.2],
+                                "wind_direction_850hPa": [58.0],
+                            },
+                        }
+                        for i in range(n)
+                    ])
+                if "open-meteo" in url:
+                    return _FakeResp({
+                        "current": {"temperature_2m": 28.0, "relative_humidity_2m": 75.0, "precipitation": precip},
+                        "minutely_15": {"time": [now_iso], "wind_speed_80m": [4.0], "wind_direction_80m": [55.0], "precipitation": [precip / 4.0]},
+                        "hourly": {"time": [now_iso], "cloud_cover": [cloud_pct], "cloud_cover_low": [cloud_pct], "cloud_cover_mid": [0.0], "cloud_cover_high": [0.0], "wind_speed_850hPa": [5.2], "wind_direction_850hPa": [58.0], "wind_speed_500hPa": [8.1], "wind_direction_500hPa": [68.0]},
+                    })
+                raise httpx.ConnectTimeout("Skip external IMD/RainViewer")
+            return _fake_get
+
+        with patch.object(httpx.AsyncClient, "get", new=make_grid_handler(0.0, 0.0)):
+            clear_out = await orch.get_nowcast(13.0827, 80.2707, bypass_cache=True)
+
+        om._spatial_cache.clear()
+        with patch.object(httpx.AsyncClient, "get", new=make_grid_handler(72.0, 6.4)):
+            cloudy_out = await orch.get_nowcast(13.0827, 80.2707, bypass_cache=True)
+
+        return clear_out, cloudy_out
+
+    clear_out, cloudy_out = asyncio.run(run_clear_vs_cloudy_grid())
+    assert clear_out["cloud_cells"] == [] and clear_out["active_cells"] == [], "Clear sky must return empty cloud_cells"
+    assert clear_out["data_source"].startswith("Clear Sky")
+    assert clear_out["spatial_grid_summary"]["grid_points"] == 36
+    assert len(cloudy_out["cloud_cells"]) == 36
+    assert cloudy_out["data_source"].startswith("Live Open-Meteo Spatial Grid")
 
     # Simulate upstream API timeouts across Open-Meteo, MOSDAC, and IMD Chennai
     async def run_timeout_fallback() -> tuple[dict[str, Any], float]:
@@ -127,6 +199,7 @@ def test_nowcast_timeline_and_fallback():
     assert fb_ms < 200.0, f"Fallback exceeded 200ms budget: {fb_ms:.2f}ms"
     assert fb_out["sources"]["open_meteo"]["status"] == "fallback"
     assert fb_out["sources"]["mosdac"]["status"] == "fallback"
+    assert fb_out["cloud_cells"] == []
     assert 0.0 <= fb_out["fused_vector"]["bearing_deg"] < 360.0
     assert fb_out["trajectory"][-1]["horizon_min"] == 180
 
@@ -159,8 +232,18 @@ def test_astar_dynamic_flood_rerouting():
     choke_id = nearby["manholes"][0]["id"]
     was_blocked = choke_id in flood_app.manhole_mgr._blocked_ids
 
+    rewards_path = Path(flood_app.rewards_store.store_path)
+    rewards_snapshot = rewards_path.read_bytes() if rewards_path.exists() else None
     try:
-        client.post("/api/manhole/report", json={"id": choke_id, "notes": "Test E2E storm choke"})
+        client.post(
+            "/api/manhole/report",
+            json={
+                "id": choke_id,
+                "notes": "Test E2E storm choke",
+                "citizen_id": "CIT-ARJUN-2026",
+                "citizen_name": "Arjun K.",
+            },
+        )
         t0 = time.perf_counter()
         storm_res = client.post(
             "/api/route",
@@ -189,6 +272,9 @@ def test_astar_dynamic_flood_rerouting():
         if not was_blocked:
             client.post("/api/manhole/resolve", json={"id": choke_id})
         client.post("/api/simulate", json={"rain_intensity": 25.0, "duration_min": 60.0, "drain_factor": 0.5})
+        if rewards_snapshot is not None:
+            rewards_path.write_bytes(rewards_snapshot)
+            flood_app.rewards_store._load_or_seed()
 
 
 def test_manhole_report_recalibration():
@@ -201,10 +287,17 @@ def test_manhole_report_recalibration():
     target = clean_mhs[0]
 
     before = client.get("/api/road-depth", params={"lat": target["lat"], "lon": target["lon"]}).json()
+    rewards_path = Path(flood_app.rewards_store.store_path)
+    rewards_snapshot = rewards_path.read_bytes() if rewards_path.exists() else None
     try:
         rep = client.post(
             "/api/manhole/report",
-            json={"id": target["id"], "notes": "Simulated E2E silt blockage"},
+            json={
+                "id": target["id"],
+                "notes": "Simulated E2E silt blockage",
+                "citizen_id": "CIT-ARJUN-2026",
+                "citizen_name": "Arjun K.",
+            },
         ).json()
         assert rep["status"] == "success" and rep["affected_roads"] > 0
 
@@ -216,16 +309,21 @@ def test_manhole_report_recalibration():
     finally:
         client.post("/api/manhole/resolve", json={"id": target["id"]})
         client.post("/api/simulate", json={"rain_intensity": 25.0, "duration_min": 60.0, "drain_factor": 0.5})
+        if rewards_snapshot is not None:
+            rewards_path.write_bytes(rewards_snapshot)
+            flood_app.rewards_store._load_or_seed()
 
 
 def test_citizen_2km_radius_filtering():
     """Test Case 5: /api/nearby-assets filters strictly <= 2.0 km and keeps payload < 250 KB."""
     lat, lon, radius_m = 13.0418, 80.2341, 2000.0
+    resp = None
     for _ in range(3):
         t0 = time.perf_counter()
         resp = client.get("/api/nearby-assets", params={"lat": lat, "lon": lon, "radius_m": radius_m})
         LATENCY_SAMPLES["spatial_2km_ms"].append((time.perf_counter() - t0) * 1000.0)
         assert resp.status_code == 200
+    assert resp is not None
 
     data = resp.json()
     payload_kb = len(resp.content) / 1024.0
@@ -235,9 +333,251 @@ def test_citizen_2km_radius_filtering():
     assert all(_haversine_scalar_m(lat, lon, h["lat"], h["lon"]) <= radius_m + 1.0 for h in data["hospitals"])
 
 
+def test_50m_geofence_and_live_camera_proof():
+    """Test Case 6: Enforce 50m GPS geofence, camera-only capture, and Before/After proof storage."""
+    sample = client.get("/api/nearby-assets", params={"lat": 13.0418, "lon": 80.2341, "radius_m": 500}).json()
+    clean_mhs = [m for m in sample["manholes"] if m["status"] == "CLEAN"]
+    assert clean_mhs, "Expected clean manholes near T. Nagar"
+    target = clean_mhs[0]
+
+    incidents_path = Path("manhole_incidents.json")
+    incidents_snapshot = incidents_path.read_bytes() if incidents_path.exists() else None
+    rewards_path = Path(flood_app.rewards_store.store_path)
+    rewards_snapshot = rewards_path.read_bytes() if rewards_path.exists() else None
+
+    # Tiny valid 1x1 PNG data URI
+    tiny_img = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    created_files: list[str] = []
+
+    try:
+        # 1. Reject gallery uploads
+        bad_mode = client.post(
+            "/api/manhole/report",
+            json={
+                "id": target["id"],
+                "notes": "Gallery test",
+                "citizen_id": "CIT-ARJUN-2026",
+                "citizen_name": "Arjun K.",
+                "reporter_lat": target["lat"],
+                "reporter_lon": target["lon"],
+                "capture_mode": "gallery",
+                "proof_image_base64": tiny_img,
+            },
+        )
+        assert bad_mode.status_code == 400
+
+        # 2. Reject citizen > 50m away (~280m offset) without demo_override
+        too_far = client.post(
+            "/api/manhole/report",
+            json={
+                "id": target["id"],
+                "notes": "Far away report",
+                "citizen_id": "CIT-ARJUN-2026",
+                "citizen_name": "Arjun K.",
+                "reporter_lat": target["lat"] + 0.0025,
+                "reporter_lon": target["lon"],
+                "capture_mode": "live_camera",
+                "demo_override": False,
+                "proof_image_base64": tiny_img,
+            },
+        )
+        assert too_far.status_code == 400
+
+        # 3. Accept on-site <= 50m live camera report & record PENDING credits
+        ok_rep = client.post(
+            "/api/manhole/report",
+            json={
+                "id": target["id"],
+                "notes": "Verified on-site silt blockage",
+                "citizen_id": "CIT-ARJUN-2026",
+                "citizen_name": "Arjun K.",
+                "reporter_lat": target["lat"] + 0.0001,
+                "reporter_lon": target["lon"],
+                "capture_mode": "live_camera",
+                "demo_override": False,
+                "proof_image_base64": tiny_img,
+            },
+        )
+        assert ok_rep.status_code == 200, ok_rep.text
+        rep_data = ok_rep.json()
+        assert rep_data["credits_status"] == "PENDING"
+        assert rep_data["reward_unlocked"] is False
+        assert rep_data["before_photo_url"].startswith("/uploads/proofs/")
+        before_disk = os.path.join("static", rep_data["before_photo_url"].lstrip("/"))
+        assert os.path.exists(before_disk)
+        created_files.append(before_disk)
+
+        # 4. Reject Admin resolution > 50m away without demo_override
+        bad_res = client.post(
+            "/api/manhole/resolve",
+            json={
+                "id": target["id"],
+                "notes": "Remote clear attempt",
+                "reporter_lat": target["lat"] + 0.003,
+                "reporter_lon": target["lon"],
+                "capture_mode": "live_camera",
+                "demo_override": False,
+                "proof_image_base64": tiny_img,
+            },
+        )
+        assert bad_res.status_code == 400
+
+        # 5. Accept Admin Demo GPS Override + After-Fix proof
+        ok_res = client.post(
+            "/api/manhole/resolve",
+            json={
+                "id": target["id"],
+                "notes": "Debris cleared on site",
+                "reporter_lat": target["lat"],
+                "reporter_lon": target["lon"],
+                "distance_m": 11.4,
+                "capture_mode": "live_camera",
+                "demo_override": True,
+                "proof_image_base64": tiny_img,
+            },
+        )
+        assert ok_res.status_code == 200, ok_res.text
+        res_data = ok_res.json()
+        assert res_data["after_photo_url"].startswith("/uploads/proofs/")
+        after_disk = os.path.join("static", res_data["after_photo_url"].lstrip("/"))
+        assert os.path.exists(after_disk)
+        created_files.append(after_disk)
+    finally:
+        client.post("/api/manhole/resolve", json={"id": target["id"]})
+        if incidents_snapshot is not None:
+            incidents_path.write_bytes(incidents_snapshot)
+            flood_app.manhole_mgr.incidents.pop(target["id"], None)
+        if rewards_snapshot is not None:
+            rewards_path.write_bytes(rewards_snapshot)
+            flood_app.rewards_store._load_or_seed()
+        for fpath in created_files:
+            if os.path.exists(fpath):
+                try:
+                    os.remove(fpath)
+                except OSError:
+                    pass
+
+
+def test_civic_rewards_2km_unlock_and_redeem():
+    """Test Case 7: Verified citizen report -> +50 credit award -> 2 km store voucher redemption under citizen name."""
+    sample = client.get("/api/nearby-assets", params={"lat": 13.0418, "lon": 80.2341, "radius_m": 500}).json()
+    clean_mhs = [m for m in sample["manholes"] if m["status"] == "CLEAN"]
+    assert clean_mhs, "Expected clean manholes near T. Nagar"
+    target = clean_mhs[0]
+
+    incidents_path = Path("manhole_incidents.json")
+    incidents_snapshot = incidents_path.read_bytes() if incidents_path.exists() else None
+    rewards_path = Path(flood_app.rewards_store.store_path)
+    rewards_snapshot = rewards_path.read_bytes() if rewards_path.exists() else None
+
+    try:
+        # 1. Unauthenticated report rejected (401) while map/routing stay open
+        unauth = client.post(
+            "/api/manhole/report",
+            json={"id": target["id"], "notes": "Unauthenticated test"},
+        )
+        assert unauth.status_code == 401
+        assert unauth.json()["code"] == "CITIZEN_AUTH_REQUIRED"
+
+        # 2. Verified Citizen Sign-In
+        sess = client.post(
+            "/api/citizen/session",
+            json={"citizen_id": "CIT-PRIYA-2026", "citizen_name": "Priya Nair", "mobile": "+91 98400 11223"},
+        )
+        assert sess.status_code == 200
+        assert sess.json()["citizen"]["available_credits"] == 0
+
+        # 3. Citizen report (demo_override=False) records +50 Pending Verification
+        rep = client.post(
+            "/api/manhole/report",
+            json={
+                "id": target["id"],
+                "notes": "Verified camera drain choke",
+                "citizen_id": "CIT-PRIYA-2026",
+                "citizen_name": "Priya Nair",
+                "reporter_lat": target["lat"],
+                "reporter_lon": target["lon"],
+                "capture_mode": "live_camera",
+                "demo_override": False,
+            },
+        )
+        assert rep.status_code == 200, rep.text
+        assert rep.json()["credits_status"] == "PENDING"
+        assert rep.json()["pending_credits"] == 50
+        assert rep.json()["available_credits"] == 0
+
+        # 4. Admin verify awards +50 Civic Credits to Priya Nair
+        ver = client.post("/api/manhole/verify", json={"id": target["id"]})
+        assert ver.status_code == 200, ver.text
+        awarded = ver.json().get("awarded_credits") or []
+        assert awarded and awarded[0]["citizen_name"] == "Priya Nair" and awarded[0]["available_credits"] == 50
+
+        # 5. GET /api/rewards/store returns 50 credits + <= 2 km offers
+        store = client.get(
+            "/api/rewards/store",
+            params={"lat": 13.0418, "lon": 80.2341, "citizen_id": "CIT-PRIYA-2026", "citizen_name": "Priya Nair"},
+        )
+        assert store.status_code == 200
+        sdata = store.json()
+        assert sdata["citizen"]["available_credits"] == 50
+        assert sdata["citizen"]["pending_credits"] == 0
+        partners = sdata["partners"]
+        assert partners and all(p["distance_km"] <= 2.0 for p in partners)
+        affordable = next(p for p in partners if p["credit_cost"] <= 50)
+
+        # 6. Redeem 50 Credit offer -> named ACTIVE coupon issued
+        red = client.post(
+            "/api/rewards/redeem",
+            json={
+                "citizen_id": "CIT-PRIYA-2026",
+                "citizen_name": "Priya Nair",
+                "partner_id": affordable["id"],
+                "lat": 13.0418,
+                "lon": 80.2341,
+            },
+        )
+        assert red.status_code == 200, red.text
+        voucher = red.json()["voucher"]
+        assert voucher["issued_to"] == "Priya Nair"
+        assert voucher["status"] == "ACTIVE"
+        assert red.json()["citizen"]["available_credits"] == 50 - affordable["credit_cost"]
+        code = voucher["voucher_code"]
+        assert re.match(r"^FF-[A-Z0-9]{4}-2026$", code), f"Unexpected code format: {code}"
+
+        # 7. Shopkeeper marks coupon USED; double-use rejected with HTTP 409
+        use1 = client.post("/api/rewards/use-voucher", json={"voucher_code": code, "citizen_id": "CIT-PRIYA-2026"})
+        assert use1.status_code == 200, use1.text
+        assert use1.json()["voucher"]["status"] == "USED"
+
+        use2 = client.post("/api/rewards/use-voucher", json={"voucher_code": code, "citizen_id": "CIT-PRIYA-2026"})
+        assert use2.status_code == 409
+        assert use2.json()["code"] == "ALREADY_USED"
+    finally:
+        client.post("/api/manhole/resolve", json={"id": target["id"]})
+        if incidents_snapshot is not None:
+            incidents_path.write_bytes(incidents_snapshot)
+            flood_app.manhole_mgr.incidents.pop(target["id"], None)
+        if rewards_snapshot is not None:
+            rewards_path.write_bytes(rewards_snapshot)
+            flood_app.rewards_store._load_or_seed()
+
+
 def test_frontend_routes_and_ui_contracts():
-    """Test Case 6: Frontend routes load HTTP 200, zero GIS-editor bloat, and 100% DOM ID parity."""
-    for path in ("/", "/admin", "/style.css", "/admin.css", "/img/floodforge-logo.png", "/js/app.js", "/js/cloudCanvasLayer.js", "/js/tourController.js", "/admin.js"):
+    """Test Case 7: Frontend routes load HTTP 200, zero GIS-editor bloat, and 100% DOM ID parity."""
+    for path in (
+        "/",
+        "/admin",
+        "/style.css",
+        "/admin.css",
+        "/img/floodforge-logo.png",
+        "/js/app.js",
+        "/js/cloudCanvasLayer.js",
+        "/js/cameraProof.js",
+        "/js/tourController.js",
+        "/admin.js",
+        "/api/rewards/store",
+        "/api/rewards",
+    ):
         r = client.get(path)
         assert r.status_code == 200, f"{path} returned {r.status_code}"
 
@@ -245,32 +585,65 @@ def test_frontend_routes_and_ui_contracts():
         r"draw-ward|ward-from-road|add-manhole|add-marking|vertex-handle|midpoint-handle|edit-ward-controls|marking-palette|entity-dialog|findWardAt|renderWards|renderMarkings"
     )
     for fp in ["static/index.html", "static/admin.html", "static/admin.css", "static/admin.js"] + glob.glob("static/js/*.js"):
-        txt = open(fp, encoding="utf-8").read()
+        txt = Path(fp).read_text(encoding="utf-8")
         assert not forbidden.search(txt), f"Found leftover GIS editor bloat in {fp}"
 
     for html_path, js_paths in [
         ("static/index.html", glob.glob("static/js/*.js")),
         ("static/admin.html", ["static/admin.js"]),
     ]:
-        html = open(html_path, encoding="utf-8").read()
+        html = Path(html_path).read_text(encoding="utf-8")
+        assert '<input type="file"' not in html and "<input type='file'" not in html, f"{html_path} must not contain static file/gallery input"
         assert "driver.js@1.3.1/dist/driver.css" in html, f"{html_path} missing Driver.js CSS CDN"
         assert "driver.js@1.3.1/dist/driver.js.iife.js" in html, f"{html_path} missing Driver.js IIFE CDN"
         assert "cloudCanvasLayer.js" in html, f"{html_path} missing cloudCanvasLayer.js"
+        assert "cameraProof.js" in html, f"{html_path} missing cameraProof.js"
         assert 'rel="icon"' in html and "/img/floodforge-logo.png" in html, f"{html_path} missing logo or favicon"
         assert 'id="btn-interactive-tour"' in html, f"{html_path} missing #btn-interactive-tour button"
         ids = set(re.findall(r'id=["\']([^"\']+)["\']', html))
         for jp in js_paths:
-            js = open(jp, encoding="utf-8").read()
+            js = Path(jp).read_text(encoding="utf-8")
             for ref in set(re.findall(r'getElementById\(["\']([^"\']+)["\']\)', js)):
                 assert ref in ids, f"{jp} references missing DOM id '{ref}' not in {html_path}"
 
-    citizen_html = open("static/index.html", encoding="utf-8").read()
+    citizen_html = Path("static/index.html").read_text(encoding="utf-8")
     assert "Citizen Map" in citizen_html and "Municipal Admin" in citizen_html
     assert "Citizen Safe View" not in citizen_html, "Duplicate header role toggle must remain removed"
     assert "Layer &amp; Telemetry Matrix" not in citizen_html and "Test Mode" not in citizen_html
     assert 'id="citizen-area-status"' in citizen_html
     assert 'id="btn-open-report-modal"' in citizen_html
-    assert 'id="btn-avoid-street"' in citizen_html
+    assert 'id="report-geofence-badge"' in citizen_html
+    assert 'id="chk-citizen-demo-gps"' in citizen_html
+    assert 'id="citizen-auth-modal"' in citizen_html
+    assert 'id="btn-demo-citizen-login"' in citizen_html
+    assert 'id="btn-rewards-wallet"' in citizen_html
+    assert 'id="civic-reward-modal"' in citizen_html
+    assert 'id="btn-tab-store"' in citizen_html
+    assert 'id="btn-tab-vouchers"' in citizen_html
+    assert 'id="wallet-vouchers-list"' in citizen_html
+    assert 'id="wallet-partners-list"' in citizen_html
+    assert 'id="wallet-ledger-list"' in citizen_html
+    for audit_id in (
+        'id="street-card"',
+        'id="disp-name"',
+        'id="disp-elev"',
+        'id="disp-flow"',
+        'id="disp-surface"',
+        'id="disp-intake"',
+        'id="disp-depth"',
+        'id="disp-clearance"',
+        'id="disp-status"',
+        'id="btn-avoid-street"',
+        'id="btn-report-street-drain"',
+        'id="btn-brand-welcome"',
+        'id="btn-welcome-guide"',
+        'id="welcome-overview-backdrop"',
+        'id="welcome-overview-modal"',
+        'id="btn-welcome-start-tour"',
+        'id="btn-welcome-continue"',
+    ):
+        assert audit_id in citizen_html, f"Missing Citizen Overview / Street Audit DOM element {audit_id}"
+    assert "floodforge_welcome_seen" in Path("static/js/tourController.js").read_text(encoding="utf-8")
     assert 'id="btn-map-layers"' in citizen_html
     assert 'id="map-layers-popover"' in citizen_html
     for layer_key in ("roads", "manholes", "hospitals", "nowcast"):
@@ -278,20 +651,26 @@ def test_frontend_routes_and_ui_contracts():
 
     assert 'data-bm="positron"' not in citizen_html and 'data-bm="dark"' not in citizen_html
     assert 'class="bm-btn active" data-bm="roadmap"' in citizen_html
-    admin_html = open("static/admin.html", encoding="utf-8").read()
+    admin_html = Path("static/admin.html").read_text(encoding="utf-8")
     assert 'data-bm="dark"' not in admin_html
     assert 'class="bm-btn active" data-bm="roadmap"' in admin_html
 
     assert 'id="coupling-chart-card"' in admin_html
     assert 'id="coupling-chart-canvas"' in admin_html
     assert 'id="coupling-cap-badge"' in admin_html
+    assert 'id="admin-resolve-modal"' in admin_html
+    assert 'id="adm-resolve-geofence-badge"' in admin_html
+    assert 'id="chk-adm-demo-gps"' in admin_html
+    assert 'id="list-resolved-audits"' in admin_html
+    admin_js = Path("static/admin.js").read_text(encoding="utf-8")
+    assert "+50 Civic Credits on Verify" in admin_js
 
-    tour_js = open("static/js/tourController.js", encoding="utf-8").read()
+    tour_js = Path("static/js/tourController.js").read_text(encoding="utf-8")
     assert "floodforge_tour_completed" in tour_js
     assert "Step {{current}} of {{total}}" in tour_js
     assert "btn-interactive-tour" in tour_js
 
-    cloud_js = open("static/js/cloudCanvasLayer.js", encoding="utf-8").read()
+    cloud_js = Path("static/js/cloudCanvasLayer.js").read_text(encoding="utf-8")
     assert "156543.03392" in cloud_js
     assert "(15.5 - zoom) / 2.0" in cloud_js
     assert "altitudeAlpha <= 0.15" in cloud_js

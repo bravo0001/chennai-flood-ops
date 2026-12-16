@@ -1,12 +1,16 @@
 from array import array
+import base64
 from collections import defaultdict
 import json
 import math
 import os
+import re
+import time
 from datetime import datetime
 
 INCIDENTS_FILE = "manhole_incidents.json"
 OVERRIDES_FILE = "manhole_overrides.json"
+PROOFS_DIR = os.path.join("static", "uploads", "proofs")
 GRID_CELL_DEG = 0.004  # ~440m spatial index cell
 MH_ID_PREFIX = "GCC-MH-"
 MH_CUSTOM_PREFIX = "GCC-MH-USR-"
@@ -181,11 +185,19 @@ class ManholeManager:
                 "status": "BLOCKED",
                 "last_reported": incident.get("timestamp", ""),
                 "verified": bool(incident.get("verified", False)),
-                "has_image": bool(incident.get("image_url")),
+                "has_image": bool(incident.get("before_photo_url") or incident.get("image_url")),
                 "report_notes": incident.get("notes", ""),
+                "reporter_id": incident.get("reporter_id", ""),
+                "reporter_name": incident.get("reporter_name", "Verified Citizen"),
+                "reporter_distance_m": incident.get("distance_m"),
+                "capture_mode": incident.get("capture_mode", "live_camera"),
             }
             if include_image:
-                payload["image_url"] = incident.get("image_url", "")
+                img = incident.get("before_photo_url") or incident.get("image_url", "")
+                payload["image_url"] = img
+                payload["before_photo_url"] = img
+                if incident.get("after_photo_url"):
+                    payload["after_photo_url"] = incident.get("after_photo_url")
             return payload
         return {
             "id": mh_id,
@@ -210,11 +222,19 @@ class ManholeManager:
                 "is_custom": True,
                 "last_reported": incident.get("timestamp", ""),
                 "verified": bool(incident.get("verified", False)),
-                "has_image": bool(incident.get("image_url")),
+                "has_image": bool(incident.get("before_photo_url") or incident.get("image_url")),
                 "report_notes": incident.get("notes", ""),
+                "reporter_id": incident.get("reporter_id", ""),
+                "reporter_name": incident.get("reporter_name", "Verified Citizen"),
+                "reporter_distance_m": incident.get("distance_m"),
+                "capture_mode": incident.get("capture_mode", "live_camera"),
             }
             if include_image:
-                payload["image_url"] = incident.get("image_url", "")
+                img = incident.get("before_photo_url") or incident.get("image_url", "")
+                payload["image_url"] = img
+                payload["before_photo_url"] = img
+                if incident.get("after_photo_url"):
+                    payload["after_photo_url"] = incident.get("after_photo_url")
             return payload
         return {
             "id": mh_id,
@@ -422,12 +442,74 @@ class ManholeManager:
             "features": features
         }
 
-    def report_blockage(self, mh_id, notes, image_base64=""):
+    @staticmethod
+    def _save_proof_image(mh_id, stage, image_b64):
+        if not image_b64 or not isinstance(image_b64, str):
+            return ""
+        if image_b64.startswith("/uploads/proofs/"):
+            return image_b64
+        m = re.match(r"^data:image/[a-zA-Z0-9+.-]+;base64,(.+)$", image_b64.strip(), re.DOTALL)
+        raw_b64 = m.group(1) if m else image_b64.strip()
+        try:
+            raw_bytes = base64.b64decode(raw_b64, validate=True)
+        except Exception:
+            return image_b64 if image_b64.startswith("data:image/") else ""
+        os.makedirs(PROOFS_DIR, exist_ok=True)
+        safe_id = re.sub(r"[^A-Za-z0-9_-]", "", str(mh_id)) or "MH"
+        fname = f"{safe_id}_{stage}_{int(time.time() * 1000)}.jpg"
+        fpath = os.path.join(PROOFS_DIR, fname)
+        with open(fpath, "wb") as f:
+            f.write(raw_bytes)
+        return f"/uploads/proofs/{fname}"
+
+    def get_manhole_coords(self, mh_id):
+        if mh_id in self.removed_manholes:
+            return None
+        if mh_id in self.custom_manholes:
+            cm = self.custom_manholes[mh_id]
+            return float(cm["lat"]), float(cm["lon"]), cm.get("street", "Custom Inlet")
+        rec_idx = self._idx_from_id(mh_id)
+        if rec_idx is None:
+            return None
+        return float(self._lats[rec_idx]), float(self._lons[rec_idx]), self._street_pool[self._street_ids[rec_idx]]
+
+    def report_blockage(
+        self,
+        mh_id,
+        notes,
+        image_base64="",
+        reporter_lat=None,
+        reporter_lon=None,
+        distance_m=None,
+        capture_mode="live_camera",
+        demo_override=False,
+        citizen_id="",
+        citizen_name="",
+    ):
+        photo_url = self._save_proof_image(mh_id, "before", image_base64)
+        coords_info = self.get_manhole_coords(mh_id)
         incident_data = {
             "id": mh_id,
+            "lat": coords_info[0] if coords_info else None,
+            "lon": coords_info[1] if coords_info else None,
+            "street": coords_info[2] if coords_info else "Urban Corridor",
             "status": "BLOCKED",
             "notes": notes,
-            "image_url": image_base64,
+            "reporter_id": str(citizen_id or ""),
+            "reporter_name": str(citizen_name or "Verified Citizen"),
+            "image_url": photo_url,
+            "before_photo_url": photo_url,
+            "before_meta": {
+                "lat": reporter_lat,
+                "lon": reporter_lon,
+                "distance_m": round(float(distance_m), 1) if distance_m is not None else None,
+                "capture_mode": capture_mode,
+                "demo_override": bool(demo_override),
+                "timestamp": datetime.now().strftime("%d %b %Y, %I:%M %p IST"),
+            },
+            "distance_m": round(float(distance_m), 1) if distance_m is not None else None,
+            "capture_mode": capture_mode,
+            "verified_gps": distance_m is not None and float(distance_m) <= 50.0,
             "timestamp": datetime.now().strftime("%d %b %Y, %I:%M %p"),
             "alert_sent_to": "Greater Chennai Corporation (GCC) Stormwater Drainage Dept (SWD)"
         }
@@ -438,10 +520,48 @@ class ManholeManager:
         return {
             "status": "success",
             "message": f"Alert pushed to GCC Control Room for {mh_id}",
+            "before_photo_url": photo_url,
+            "reward_unlocked": bool(photo_url) and (bool(demo_override) or (distance_m is not None and float(distance_m) <= 50.0)),
         }
 
-    def resolve_blockage(self, mh_id):
-        if mh_id in self.incidents:
+    def resolve_blockage(
+        self,
+        mh_id,
+        proof_image_base64="",
+        reporter_lat=None,
+        reporter_lon=None,
+        distance_m=None,
+        capture_mode="live_camera",
+        demo_override=False,
+        resolution_notes="",
+    ):
+        existing = self.incidents.get(mh_id) or {}
+        after_url = self._save_proof_image(mh_id, "after", proof_image_base64)
+        before_url = existing.get("before_photo_url") or existing.get("image_url", "")
+        if after_url or before_url:
+            coords_info = self.get_manhole_coords(mh_id)
+            self.incidents[mh_id] = {
+                **existing,
+                "id": mh_id,
+                "lat": existing.get("lat") or (coords_info[0] if coords_info else None),
+                "lon": existing.get("lon") or (coords_info[1] if coords_info else None),
+                "street": existing.get("street") or (coords_info[2] if coords_info else "Urban Corridor"),
+                "status": "RESOLVED",
+                "before_photo_url": before_url,
+                "after_photo_url": after_url,
+                "resolution_notes": resolution_notes or "Drain desilted & flow restored",
+                "resolved_at": datetime.now().strftime("%d %b %Y, %I:%M %p IST"),
+                "after_meta": {
+                    "lat": reporter_lat,
+                    "lon": reporter_lon,
+                    "distance_m": round(float(distance_m), 1) if distance_m is not None else None,
+                    "capture_mode": capture_mode,
+                    "demo_override": bool(demo_override),
+                    "timestamp": datetime.now().strftime("%d %b %Y, %I:%M %p IST"),
+                },
+            }
+            self.save_incidents()
+        elif mh_id in self.incidents:
             del self.incidents[mh_id]
             self.save_incidents()
         self._blocked_ids.discard(mh_id)
@@ -449,6 +569,8 @@ class ManholeManager:
         return {
             "status": "success",
             "message": f"{mh_id} marked as Restored & Cleaned by GCC",
+            "before_photo_url": before_url,
+            "after_photo_url": after_url,
         }
 
     def verify_manhole(self, mh_id):
@@ -574,6 +696,22 @@ class ManholeManager:
                     "street": self._street_pool[self._street_ids[idx]],
                 })
 
+        resolved_audits = [
+            {
+                "id": inc.get("id"),
+                "street": inc.get("street", "Urban Corridor"),
+                "notes": inc.get("notes", ""),
+                "resolution_notes": inc.get("resolution_notes", "Cleared"),
+                "resolved_at": inc.get("resolved_at", ""),
+                "before_photo_url": inc.get("before_photo_url", ""),
+                "after_photo_url": inc.get("after_photo_url", ""),
+                "before_meta": inc.get("before_meta", {}),
+                "after_meta": inc.get("after_meta", {}),
+            }
+            for inc in self.incidents.values()
+            if inc.get("status") == "RESOLVED" and (inc.get("before_photo_url") or inc.get("after_photo_url"))
+        ][-10:]
+
         return {
             "total_active_manholes": self._count - len(self.removed_manholes) + len(self.custom_manholes),
             "base_manholes": self._count,
@@ -581,6 +719,7 @@ class ManholeManager:
             "removed_manholes_count": len(removed_items),
             "blocked_count": len(blocked_items),
             "blocked_manholes": blocked_items,
+            "resolved_audits": list(reversed(resolved_audits)),
             "custom_manholes": custom_items,
             "removed_manholes": removed_items,
         }

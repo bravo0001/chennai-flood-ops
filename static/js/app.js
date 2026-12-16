@@ -1,9 +1,9 @@
-import { RoleManager } from './roleManager.js?v=20261216f';
-import { MapController } from './mapController.js?v=20261216f';
-import { TimelineController } from './timelineController.js?v=20261216f';
-import { RoutingController } from './routingController.js?v=20261216f';
-import { TelemetryDrawer } from './telemetryDrawer.js?v=20261216f';
-import { initFloodForgeTour } from './tourController.js?v=20261216f';
+import { RoleManager } from './roleManager.js?v=20261216n';
+import { MapController } from './mapController.js?v=20261216n';
+import { TimelineController } from './timelineController.js?v=20261216n';
+import { RoutingController } from './routingController.js?v=20261216n';
+import { TelemetryDrawer } from './telemetryDrawer.js?v=20261216n';
+import { initFloodForgeTour } from './tourController.js?v=20261216n';
 
 let toastTimer = null;
 function showToast(msg) {
@@ -19,12 +19,15 @@ const roleMgr = new RoleManager();
 
 const mapCtrl = new MapController({
   spatialMode: 'citizen',
-  onRoadInspect: (info, openCard) => telemetryDrawer.updateStreetAudit(info, openCard),
+  onRoadInspect: (info, openCard, fromRefresh) => telemetryDrawer.updateStreetAudit(info, openCard, fromRefresh),
   onManholeSelect: mh => telemetryDrawer.openManholeCard(mh),
   onContextAction: (lat, lon) => {
     routingCtrl.handleMapPickIfActive(lat, lon);
   },
-  onNearbyUpdate: data => telemetryDrawer.updateNearbyHospitalsCard(data),
+  onNearbyUpdate: data => {
+    telemetryDrawer.updateNearbyHospitalsCard(data);
+    telemetryDrawer.refreshRewardsWallet(false);
+  },
   onDataReady: kind => {
     if (kind === 'roads') {
       const skel = document.getElementById('loading-skeleton');
@@ -66,17 +69,19 @@ const telemetryDrawer = new TelemetryDrawer({
   onToast: showToast,
 });
 
-// Plain-English Area Status Pill in Header (Zero meteorological jargon)
+// Plain-English Area Status Pill in Header
 function updatePlainAreaStatus(nc) {
   const pill = document.getElementById('citizen-area-status');
   const txt = document.getElementById('area-status-text');
   if (!pill || !txt) return;
 
   const peakRain = Number(nc?.summary?.peak_rain_mm_hr ?? 0);
+  const cloudPct = Number(nc?.cloud_cover_pct ?? 0);
+  const fetchedIst = nc?.fetched_at_ist ? ` · Updated ${nc.fetched_at_ist}` : '';
   const imdLevel = ((nc?.imd_chennai?.nowcast_bulletin?.warning_level) || 'GREEN').toUpperCase();
 
   let level = 'GREEN';
-  let summary = 'Area Status: All Clear • Roads Passable';
+  let summary = `Clear Sky • ${Math.round(cloudPct)}% Cloud Cover (Live)`;
 
   if (imdLevel === 'RED' || peakRain >= 35) {
     level = 'RED';
@@ -87,9 +92,13 @@ function updatePlainAreaStatus(nc) {
   } else if (peakRain >= 1.5) {
     level = 'GREEN';
     summary = 'Area Status: Mostly Clear • Light Rain Expected';
+  } else if (cloudPct >= 15) {
+    level = 'GREEN';
+    summary = `Area Status: Passable • ${Math.round(cloudPct)}% Cloud Cover (Live)`;
   }
 
   pill.dataset.level = level;
+  pill.title = `${nc?.data_source || 'Live Open-Meteo Spatial Grid'}${fetchedIst}`;
   txt.textContent = summary;
 }
 
@@ -104,6 +113,7 @@ function recalculateSimulation(overrideRain = null, delayMs = 250) {
 
     const localHotspots = mapCtrl.applySimulation({ rainIntensity, durationMin: 60, drainFactor: 0.5 });
     telemetryDrawer.updateHotspotsList(localHotspots);
+    mapCtrl.refreshSelectedRoad();
 
     const serverHotspots = await mapCtrl.fetchSimulatedHazards({
       rainIntensity,
@@ -114,6 +124,7 @@ function recalculateSimulation(overrideRain = null, delayMs = 250) {
     });
     if (serverHotspots) {
       telemetryDrawer.updateHotspotsList(serverHotspots);
+      mapCtrl.refreshSelectedRoad();
     }
     if (routingCtrl.startCoords && routingCtrl.endCoords) {
       routingCtrl.requestSafeRoute();
