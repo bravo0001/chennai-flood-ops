@@ -37,13 +37,10 @@ jobs:
         uses: azure/container-apps-deploy-action@v2
         with:
           appSourcePath: ${{ github.workspace }}
-          _dockerfilePathKey_: _dockerfilePath_
-          _targetLabelKey_: _targetLabel_
+          dockerfilePath: Dockerfile
           registryUrl: floodforge.azurecr.io
           registryUsername: ${{ secrets.FLOODFORGEAPP_REGISTRY_USERNAME }}
           registryPassword: ${{ secrets.FLOODFORGEAPP_REGISTRY_PASSWORD }}
           containerAppName: floodforge-app
           resourceGroup: floodforge-rg
           imageToBuild: floodforge.azurecr.io/floodforge-app:${{ github.sha }}
-          _buildArgumentsKey_: |
-            _buildArgumentsValues_
