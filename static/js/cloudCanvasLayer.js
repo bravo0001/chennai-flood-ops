@@ -52,6 +52,8 @@
     return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
   }
 
+  const MAX_COMPOSITE_ALPHA = 0.48;
+
   function computeAltitudeAlpha(zoom) {
     return Math.max(0, Math.min(1, (15.5 - zoom) / 2.0));
   }
@@ -200,19 +202,29 @@
           Math.min(15500, Number(c.radius_m ?? 9500 + (densityPct / 100) * 4500))
         );
 
-        // Multi-octave organic lobes for continuous bilinear blending (zero stamped circles)
+        const uMs = Number(c.u_ms ?? fv.u_ms ?? -3.5);
+        const vMs = Number(c.v_ms ?? fv.v_ms ?? -1.5);
+        const windMag = Math.max(0.4, Math.hypot(uMs, vMs));
+        const windUx = uMs / windMag;
+        const windUy = -vMs / windMag;
+        const windAngle = Math.atan2(windUy, windUx);
+
+        // Multi-lobe asymmetric windswept silhouettes aligned along real (u, v) wind vector
         const rng = mulberry32(hashSeed(c.cell_id || idx));
         const lobes = [];
         for (let l = 0; l < 5; l++) {
-          const ang = l * 2.39996 + rng() * 0.5;
-          const distFrac = l === 0 ? 0.05 : 0.24 + rng() * 0.42;
+          const axial = l === 0 ? (rng() - 0.5) * 0.14 : -0.58 + (l - 1) * 0.36 + (rng() - 0.5) * 0.24;
+          const lateral = l === 0 ? (rng() - 0.5) * 0.12 : (rng() - 0.5) * 0.54;
+          const dx = windUx * axial - windUy * lateral;
+          const dy = windUy * axial + windUx * lateral;
           lobes.push({
-            dx: Math.cos(ang) * distFrac,
-            dy: Math.sin(ang) * distFrac * 0.78,
-            scaleX: 0.72 + rng() * 0.45,
-            scaleY: 0.56 + rng() * 0.38,
-            rot: rng() * Math.PI,
+            dx: dx,
+            dy: dy,
+            scaleX: l === 0 ? 0.92 + rng() * 0.22 : 0.64 + rng() * 0.38,
+            scaleY: l === 0 ? 0.62 + rng() * 0.18 : 0.44 + rng() * 0.28,
+            rot: windAngle + (rng() - 0.5) * 0.42,
             phase: rng() * Math.PI * 2,
+            lobeWeight: l === 0 ? 1.0 : 0.78 + rng() * 0.22,
           });
         }
 
@@ -222,8 +234,8 @@
           lon: Number(c.lon),
           altitude_hpa: altHpa,
           steering_layer: c.steering_layer || (altHpa > 700 ? '850hPa' : '500hPa'),
-          u_ms: Number(c.u_ms ?? fv.u_ms ?? -3.5),
-          v_ms: Number(c.v_ms ?? fv.v_ms ?? -1.5),
+          u_ms: uMs,
+          v_ms: vMs,
           speed_ms: Number(c.speed_ms ?? fv.speed_ms ?? 4.0),
           speed_kmh: Number(c.speed_kmh ?? fv.speed_kmh ?? 14.4),
           heading_deg: Number(c.heading_deg ?? fv.heading_deg ?? 240),
@@ -330,29 +342,30 @@
     _classifyAppearance: function (cell) {
       const rain = cell.rain_mm_hr;
       const dens = cell.density_pct;
-      if (rain > 15) {
+      if (rain >= 15) {
         return {
           tier: 'storm',
           label: 'Heavy Rainband (Convective)',
-          rgb: [30, 41, 59],
-          coreAlpha: 0.56,
+          topRgba: [71, 85, 105, 0.55],
+          edgeRgba: [241, 245, 249, 0.50],
           hasRainStreaks: true,
         };
       }
-      if (rain >= 1.5 || dens >= 65) {
+      if (rain >= 2) {
         return {
           tier: 'rain',
-          label: cell.altitude_hpa > 700 ? 'Low-Level Moisture Deck' : 'Mid-Level Cloud Band',
-          rgb: [71, 85, 105],
-          coreAlpha: 0.42,
-          hasRainStreaks: rain >= 2.5,
+          label: cell.altitude_hpa > 700 ? 'Low-Level Rain Cumulus' : 'Mid-Level Rain Band',
+          topRgba: [226, 232, 240, 0.62],
+          edgeRgba: [100, 116, 139, 0.42],
+          hasRainStreaks: true,
         };
       }
+      const coverScale = 0.75 + (Math.min(100, Math.max(15, dens)) / 100) * 0.25;
       return {
         tier: 'fair',
         label: cell.altitude_hpa <= 450 ? 'High Cirrus Veil' : 'Scattered Fair Clouds',
-        rgb: [248, 250, 252],
-        coreAlpha: Math.min(0.46, 0.18 + (dens / 100) * 0.28),
+        topRgba: [255, 255, 255, 0.65 * coverScale],
+        edgeRgba: [203, 213, 225, 0.25 * coverScale],
         hasRainStreaks: false,
       };
     },
@@ -450,6 +463,7 @@
 
       if (fCtx) {
         fCtx.clearRect(0, 0, fw, fh);
+        fCtx.globalCompositeOperation = 'source-over';
       }
 
       const screenHits = [];
@@ -478,7 +492,10 @@
 
         if (fCtx) {
           const driftScale = Math.max(1.2, pixelRadius * 0.025);
-          const [r, g, b] = style.rgb;
+          const [tr, tg, tb, ta] = style.topRgba;
+          const [er, eg, eb, ea] = style.edgeRgba;
+
+          // Pass 1: Base/edge meteorological halo (subtle cool-slate / slate-blue / anvil rim)
           for (let l = 0; l < cell.lobes.length; l++) {
             const lb = cell.lobes[l];
             const wave = Math.sin(this._driftPhaseSec * (0.32 + speedMag * 0.04) + lb.phase) * driftScale;
@@ -486,26 +503,60 @@
             const cy = (pt.y + lb.dy * pixelRadius + uy * wave) * sy;
             const rx = Math.max(4, lb.scaleX * pixelRadius * sx);
             const ry = Math.max(3, lb.scaleY * pixelRadius * sy);
+            const w = lb.lobeWeight || 1.0;
 
             fCtx.save();
             fCtx.translate(cx, cy);
             fCtx.rotate(lb.rot);
             fCtx.scale(1, ry / rx);
-            const grad = fCtx.createRadialGradient(0, 0, rx * 0.05, 0, 0, rx);
-            grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${style.coreAlpha})`);
-            grad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${style.coreAlpha * 0.52})`);
-            grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
-            fCtx.fillStyle = grad;
+            const baseGrad = fCtx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx);
+            baseGrad.addColorStop(0, `rgba(${er}, ${eg}, ${eb}, ${(ea * w).toFixed(3)})`);
+            baseGrad.addColorStop(0.62, `rgba(${er}, ${eg}, ${eb}, ${(ea * w * 0.48).toFixed(3)})`);
+            baseGrad.addColorStop(1, `rgba(${er}, ${eg}, ${eb}, 0)`);
+            fCtx.fillStyle = baseGrad;
             fCtx.beginPath();
             fCtx.arc(0, 0, rx, 0, Math.PI * 2);
             fCtx.fill();
             fCtx.restore();
           }
+
+          // Pass 2: Two-tone cloud top / core with lighter highlight for fair/cumulus decks
+          fCtx.save();
+          if (style.tier === 'fair') {
+            fCtx.globalCompositeOperation = 'lighter';
+          }
+          for (let l = 0; l < cell.lobes.length; l++) {
+            const lb = cell.lobes[l];
+            const wave = Math.sin(this._driftPhaseSec * (0.32 + speedMag * 0.04) + lb.phase) * driftScale;
+            const sunLift = style.tier === 'storm' ? 0 : -Math.max(1.5, pixelRadius * 0.04) * sy;
+            const cx = (pt.x + lb.dx * pixelRadius + ux * wave) * sx;
+            const cy = (pt.y + lb.dy * pixelRadius + uy * wave) * sy + sunLift;
+            const coreScale = style.tier === 'storm' ? 0.72 : 0.84;
+            const rx = Math.max(3, lb.scaleX * coreScale * pixelRadius * sx);
+            const ry = Math.max(2.5, lb.scaleY * coreScale * pixelRadius * sy);
+            const w = lb.lobeWeight || 1.0;
+
+            fCtx.save();
+            fCtx.translate(cx, cy);
+            fCtx.rotate(lb.rot);
+            fCtx.scale(1, ry / rx);
+            const topGrad = fCtx.createRadialGradient(0, 0, rx * 0.05, 0, 0, rx);
+            topGrad.addColorStop(0, `rgba(${tr}, ${tg}, ${tb}, ${(ta * w).toFixed(3)})`);
+            topGrad.addColorStop(0.55, `rgba(${tr}, ${tg}, ${tb}, ${(ta * w * 0.45).toFixed(3)})`);
+            topGrad.addColorStop(1, `rgba(${tr}, ${tg}, ${tb}, 0)`);
+            fCtx.fillStyle = topGrad;
+            fCtx.beginPath();
+            fCtx.arc(0, 0, rx, 0, Math.PI * 2);
+            fCtx.fill();
+            fCtx.restore();
+          }
+          fCtx.restore();
         }
       }
 
       ctx.save();
-      ctx.globalAlpha = altitudeAlpha;
+      // Cap composite opacity so overlapping grid cells stay translucent & preserve map labels
+      ctx.globalAlpha = Math.min(MAX_COMPOSITE_ALPHA, altitudeAlpha * MAX_COMPOSITE_ALPHA);
 
       // Bilinear-smoothed satellite cloud deck composite
       if (fCanvas && screenHits.length) {
