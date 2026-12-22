@@ -17,39 +17,200 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.css" />
   <link rel="stylesheet" href="/style.css?v=20261222a" />
   <style>
-    .ff-boot-splash{position:fixed;inset:0;z-index:12000;display:flex;align-items:center;justify-content:center;background:#F8FAFC;transition:opacity .24s ease;font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif}
+    .ff-boot-splash{position:fixed;inset:0;z-index:12000;display:flex;align-items:center;justify-content:center;overflow:hidden;background:radial-gradient(circle at 20% 18%,#E0F2FE 0%,#EFF6FF 34%,#F8FAFC 68%,#F1F5F9 100%);will-change:opacity;transition:opacity .52s cubic-bezier(.22,1,.36,1);font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif}
     .ff-boot-splash.ff-boot-done{opacity:0;pointer-events:none}
+    .ff-boot-splash.ff-boot-done .ff-boot-card{animation:ffCardZoomOut .52s cubic-bezier(.22,1,.36,1) forwards}
+    .ff-boot-splash.ff-boot-done .ff-boot-ring,.ff-boot-splash.ff-boot-done .ff-boot-sweep,.ff-boot-splash.ff-boot-done .ff-boot-stage-svg,.ff-boot-splash.ff-boot-done .ff-boot-bar::after,.ff-boot-splash.ff-boot-done .ff-boot-cloud,.ff-boot-splash.ff-boot-done .ff-boot-logo{animation-play-state:paused}
     .ff-boot-splash[hidden]{display:none!important}
-    .ff-boot-card{width:min(380px,88vw);background:#FFF;border:1px solid #E2E8F0;border-radius:16px;padding:24px 26px;box-shadow:0 16px 40px rgba(15,23,42,.10);text-align:center}
-    .ff-boot-logo{width:52px;height:52px;border-radius:12px;object-fit:cover;margin-bottom:10px;box-shadow:0 2px 8px rgba(29,78,216,.18)}
-    .ff-boot-title{margin:0;font-size:19px;font-weight:800;color:#0F172A;letter-spacing:-.02em}
-    .ff-boot-sub{margin:3px 0 16px;font-size:12.5px;color:#64748B;font-weight:500}
-    .ff-boot-track{width:100%;height:7px;background:#E2E8F0;border-radius:999px;overflow:hidden}
-    .ff-boot-bar{height:100%;width:14%;background:linear-gradient(90deg,#1D4ED8,#0284C7);border-radius:999px;transition:width .22s ease}
-    .ff-boot-meta{display:flex;justify-content:space-between;align-items:center;margin-top:9px;font-size:11.5px;color:#475569}
-    .ff-boot-pct{font-family:'JetBrains Mono',monospace;font-weight:600;color:#1D4ED8}
+    .ff-boot-grid{position:absolute;inset:0;background-image:linear-gradient(to right,rgba(148,163,184,.09) 1px,transparent 1px),linear-gradient(to bottom,rgba(148,163,184,.09) 1px,transparent 1px);background-size:40px 40px;pointer-events:none}
+    .ff-boot-topo{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:.75}
+    .ff-boot-topo path{fill:none;stroke:rgba(29,78,216,.11);stroke-width:1.4;stroke-dasharray:1200;stroke-dashoffset:1200;animation:ffTopoDraw 2.2s cubic-bezier(.22,1,.36,1) forwards}
+    .ff-boot-topo path:nth-child(2){stroke:rgba(2,132,199,.12);animation-delay:.12s}
+    .ff-boot-topo path:nth-child(3){stroke:rgba(16,185,129,.12);animation-delay:.24s}
+    .ff-boot-cloud{position:absolute;border-radius:999px;background:radial-gradient(closest-side,rgba(255,255,255,.78),rgba(226,232,240,.22) 65%,transparent 100%);pointer-events:none;will-change:transform;animation:ffCloudDrift 14s ease-in-out infinite alternate}
+    .ff-boot-cloud.c1{width:300px;height:110px;top:11%;left:7%}
+    .ff-boot-cloud.c2{width:340px;height:120px;bottom:13%;right:6%;animation-duration:18s;animation-direction:alternate-reverse}
+    .ff-boot-card{position:relative;width:min(450px,91vw);background:#FFFFFF;border:1px solid #E2E8F0;border-radius:22px;padding:26px 28px 22px;box-shadow:0 22px 54px rgba(15,23,42,.10),0 2px 10px rgba(29,78,216,.06);text-align:center;transform-origin:center center;will-change:transform,opacity;animation:ffCardIn .42s cubic-bezier(.22,1,.36,1) both}
+    .ff-boot-brand-row{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:14px}
+    .ff-boot-emblem{position:relative;width:62px;height:62px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+    .ff-boot-ring{position:absolute;inset:0;border-radius:50%;border:1.5px solid rgba(29,78,216,.28);animation:ffPulseRing 2.2s cubic-bezier(.16,1,.3,1) infinite}
+    .ff-boot-ring.r2{animation-delay:1.1s;border-color:rgba(2,132,199,.24)}
+    .ff-boot-sweep{position:absolute;inset:4px;border-radius:50%;background:conic-gradient(from 0deg,rgba(29,78,216,.22) 0deg,rgba(2,132,199,0) 75deg,transparent 360deg);animation:ffSpin 2.5s linear infinite}
+    .ff-boot-logo{position:relative;z-index:2;width:44px;height:44px;border-radius:12px;object-fit:cover;box-shadow:0 5px 14px rgba(29,78,216,.24),0 0 0 2.5px #FFF;animation:ffLogoZoom 1.9s ease-in-out infinite}
+    .ff-boot-title-wrap{text-align:left}
+    .ff-boot-title{margin:0;font-size:21px;font-weight:800;color:#0F172A;letter-spacing:-.025em;line-height:1.1}
+    .ff-boot-sub{margin:3px 0 0;font-size:12px;color:#64748B;font-weight:500}
+    .ff-boot-stage-box{position:relative;margin:0 auto 16px;border-radius:14px;background:linear-gradient(180deg,#F8FAFC 0%,#F1F5F9 100%);border:1px solid #E2E8F0;padding:10px 12px 8px;overflow:hidden}
+    .ff-boot-stage-svg{display:block;width:100%;height:86px;overflow:visible;transform-origin:center center;animation:ffStageZoom 2.8s ease-in-out infinite}
+    .ff-flood-zone{fill:rgba(239,68,68,.16);stroke:rgba(239,68,68,.45);stroke-width:1.2;transform-origin:152px 47px;animation:ffFloodPulse 1.9s ease-in-out infinite}
+    .ff-blocked-line{fill:none;stroke:#EF4444;stroke-width:2.2;stroke-dasharray:4 4;opacity:.7}
+    .ff-safe-route{fill:none;stroke:url(#ffRouteGrad);stroke-width:3.4;stroke-linecap:round;stroke-dasharray:320;stroke-dashoffset:320;animation:ffDrawRoute 1.5s cubic-bezier(.22,1,.36,1) .15s forwards}
+    .ff-route-beacon{fill:#1D4ED8;stroke:#FFF;stroke-width:2;offset-path:path('M 26,64 C 68,64 88,18 152,18 C 216,18 238,54 294,40');offset-distance:0%;animation:ffGlide 1.65s cubic-bezier(.4,0,.2,1) .25s infinite}
+    .ff-hosp-pin{fill:#047857;stroke:#FFF;stroke-width:1.8}
+    .ff-hosp-text{font-family:'Inter',sans-serif;font-size:9px;font-weight:800;fill:#FFF;text-anchor:middle}
+    .ff-stage-caption{display:flex;justify-content:space-between;font-size:10px;font-weight:600;color:#64748B;margin-top:4px}
+    .ff-stage-caption .ok{color:#047857}
+    .ff-stage-caption .warn{color:#B91C1C}
+    .ff-boot-steps{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:14px}
+    .ff-boot-step{padding:5px 6px;border-radius:8px;background:#F8FAFC;border:1px solid #E2E8F0;font-size:10px;font-weight:600;color:#64748B;transition:all .22s ease}
+    .ff-boot-step.is-active{background:#EFF6FF;border-color:#93C5FD;color:#1D4ED8}
+    .ff-boot-step.is-done{background:#ECFDF5;border-color:#A7F3D0;color:#047857}
+    .ff-boot-track{position:relative;width:100%;height:7px;background:#E2E8F0;border-radius:999px;overflow:hidden}
+    .ff-boot-bar{position:relative;height:100%;width:16%;background:linear-gradient(90deg,#1D4ED8,#0284C7,#10B981);border-radius:999px;transition:width .28s cubic-bezier(.22,1,.36,1);overflow:hidden}
+    .ff-boot-bar::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent);transform:translateX(-100%);animation:ffShimmer 1.3s ease-in-out infinite}
+    .ff-boot-meta{display:flex;justify-content:space-between;align-items:center;margin-top:9px;font-size:11.5px;color:#475569;gap:10px}
+    .ff-boot-pct{font-family:'JetBrains Mono',monospace;font-weight:700;color:#1D4ED8;font-variant-numeric:tabular-nums}
+    @keyframes ffCardIn{0%{opacity:0;transform:scale(.88)}65%{opacity:1;transform:scale(1.018)}100%{opacity:1;transform:scale(1)}}
+    @keyframes ffCardZoomOut{0%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1.65)}}
+    @keyframes ffLogoZoom{0%,100%{transform:scale(.93)}50%{transform:scale(1.08)}}
+    @keyframes ffStageZoom{0%,100%{transform:scale(.96)}50%{transform:scale(1.06)}}
+    @keyframes ffPulseRing{0%{transform:scale(.62);opacity:.85}100%{transform:scale(1.28);opacity:0}}
+    @keyframes ffSpin{to{transform:rotate(360deg)}}
+    @keyframes ffShimmer{to{transform:translateX(120%)}}
+    @keyframes ffTopoDraw{to{stroke-dashoffset:0}}
+    @keyframes ffCloudDrift{from{transform:translate3d(-14px,0,0)}to{transform:translate3d(20px,-8px,0)}}
+    @keyframes ffFloodPulse{0%,100%{transform:scale(1);opacity:.78}50%{transform:scale(1.12);opacity:1}}
+    @keyframes ffDrawRoute{to{stroke-dashoffset:0}}
+    @keyframes ffGlide{0%{offset-distance:0%;opacity:0}12%{opacity:1}88%{opacity:1}100%{offset-distance:100%;opacity:0}}
+    @media (prefers-reduced-motion:reduce){.ff-boot-ring,.ff-boot-sweep,.ff-boot-bar::after,.ff-boot-topo,.ff-boot-topo path,.ff-boot-grid,.ff-boot-logo,.ff-boot-stage-svg,.ff-boot-cloud,.ff-flood-zone,.ff-safe-route,.ff-route-beacon,.ff-boot-card{animation:none!important;stroke-dashoffset:0!important}}
   </style>
 </head>
 
 <body>
 
-  <!-- Instant Branded Loading Page -->
+  <!-- Instant Creative Branded Loading Page -->
   <div id="ff-boot-splash" class="ff-boot-splash" role="status" aria-live="polite">
+    <div class="ff-boot-grid" aria-hidden="true"></div>
+    <div class="ff-boot-cloud c1" aria-hidden="true"></div>
+    <div class="ff-boot-cloud c2" aria-hidden="true"></div>
+    <svg class="ff-boot-topo" viewBox="0 0 1200 700" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M-40,510 C220,420 420,560 660,440 C900,320 1050,410 1260,310" />
+      <path d="M-40,360 C210,280 460,410 710,295 C940,185 1070,260 1260,175" />
+      <path d="M-40,615 C260,550 510,645 770,540 C990,450 1100,515 1260,435" />
+    </svg>
     <div class="ff-boot-card">
-      <img src="/img/floodforge-logo.png" alt="FloodForge" class="ff-boot-logo" width="52" height="52" />
-      <h1 class="ff-boot-title">FloodForge</h1>
-      <p class="ff-boot-sub">Safe Travel &amp; Hyperlocal Flood Alerts</p>
+      <div class="ff-boot-brand-row">
+        <div class="ff-boot-emblem">
+          <span class="ff-boot-ring" aria-hidden="true"></span>
+          <span class="ff-boot-ring r2" aria-hidden="true"></span>
+          <span class="ff-boot-sweep" aria-hidden="true"></span>
+          <img src="/img/floodforge-logo.png" alt="FloodForge" class="ff-boot-logo" width="44" height="44" />
+        </div>
+        <div class="ff-boot-title-wrap">
+          <h1 class="ff-boot-title">FloodForge</h1>
+          <p class="ff-boot-sub">Safe Travel &amp; Hyperlocal Flood Alerts</p>
+        </div>
+      </div>
+
+      <div class="ff-boot-stage-box" aria-hidden="true">
+        <svg class="ff-boot-stage-svg" viewBox="0 0 320 86">
+          <defs>
+            <linearGradient id="ffRouteGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#1D4ED8" />
+              <stop offset="55%" stop-color="#0284C7" />
+              <stop offset="100%" stop-color="#10B981" />
+            </linearGradient>
+          </defs>
+          <path d="M12,64 L308,64 M26,20 L294,20 M92,8 L92,78 M214,8 L214,78" stroke="#E2E8F0" stroke-width="1" />
+          <ellipse class="ff-flood-zone" cx="152" cy="47" rx="38" ry="15" />
+          <path class="ff-blocked-line" d="M 26,64 L 152,47 L 294,40" />
+          <path class="ff-safe-route" d="M 26,64 C 68,64 88,18 152,18 C 216,18 238,54 294,40" />
+          <circle cx="26" cy="64" r="5" fill="#1D4ED8" stroke="#FFF" stroke-width="1.8" />
+          <circle class="ff-route-beacon" cx="0" cy="0" r="4.5" />
+          <circle class="ff-hosp-pin" cx="294" cy="40" r="9.5" />
+          <text class="ff-hosp-text" x="294" y="43.5">H</text>
+        </svg>
+        <div class="ff-stage-caption">
+          <span class="warn">× Flooded Sump</span>
+          <span class="ok">✓ Elevation-Safe A* Detour</span>
+        </div>
+      </div>
+
+      <div class="ff-boot-steps" id="ff-boot-steps">
+        <div class="ff-boot-step is-active" data-step="1">1. Satellite Sky</div>
+        <div class="ff-boot-step" data-step="2">2. 2 km Drains</div>
+        <div class="ff-boot-step" data-step="3">3. Safe Routes</div>
+      </div>
+
       <div class="ff-boot-track"><div id="ff-boot-bar" class="ff-boot-bar"></div></div>
       <div class="ff-boot-meta">
         <span id="ff-boot-stage">Initializing map &amp; local safety zone...</span>
-        <span id="ff-boot-pct" class="ff-boot-pct">15%</span>
+        <span id="ff-boot-pct" class="ff-boot-pct">16%</span>
       </div>
     </div>
   </div>
   <script>
-    window.FloodForgeBootSplash={setProgress:function(p,m){var b=document.getElementById('ff-boot-bar'),s=document.getElementById('ff-boot-stage'),t=document.getElementById('ff-boot-pct'),c=Math.max(0,Math.min(100,Math.round(p)));if(b)b.style.width=c+'%';if(s&&m)s.textContent=m;if(t)t.textContent=c+'%';},hide:function(){var e=document.getElementById('ff-boot-splash');if(!e||e.hidden)return;this.setProgress(100,'Ready');e.classList.add('ff-boot-done');setTimeout(function(){e.hidden=true;window.dispatchEvent(new Event('ff:boot-ready'));},240);}};
-    window.FloodForgeBootSplash.setProgress(24,'Connecting to Chennai spatial network...');
-    setTimeout(function(){var e=document.getElementById('ff-boot-splash');if(e&&!e.hidden)window.FloodForgeBootSplash.hide();},12000);
+    (function(){
+      window.__ffSplashBusy = true;
+      var startedAt = Date.now(), minDisplayMs = 1150, hideQueued = false;
+      function syncSteps(c){
+        var steps = document.querySelectorAll('#ff-boot-steps .ff-boot-step');
+        if (!steps.length) return;
+        var active = c >= 75 ? 3 : (c >= 45 ? 2 : 1);
+        steps.forEach(function(el, i){
+          var n = i + 1;
+          el.classList.toggle('is-done', n < active || c >= 100);
+          el.classList.toggle('is-active', n === active && c < 100);
+        });
+      }
+      window.FloodForgeBootSplash = {
+        setProgress: function(p, m){
+          var b = document.getElementById('ff-boot-bar'), s = document.getElementById('ff-boot-stage'), t = document.getElementById('ff-boot-pct');
+          var c = Math.max(0, Math.min(100, Math.round(p)));
+          if (b) b.style.width = c + '%';
+          if (s && m) s.textContent = m;
+          if (t) t.textContent = c + '%';
+          syncSteps(c);
+        },
+        hide: function(){
+          var e = document.getElementById('ff-boot-splash');
+          if (!e || e.hidden || hideQueued) return;
+          hideQueued = true;
+          this.setProgress(100, 'Ready');
+          var wait = Math.max(0, minDisplayMs - (Date.now() - startedAt));
+          setTimeout(function(){
+            var exitMs = 520;
+            var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            var flyer = null, dstLogo = null;
+            if (!reduced) {
+              var srcLogo = e.querySelector('.ff-boot-logo');
+              dstLogo = document.querySelector('.brand-logo');
+              if (srcLogo && dstLogo && typeof srcLogo.animate === 'function') {
+                var sr = srcLogo.getBoundingClientRect(), dr = dstLogo.getBoundingClientRect();
+                if (sr.width && dr.width) {
+                  flyer = srcLogo.cloneNode(true);
+                  flyer.className = '';
+                  flyer.style.cssText = 'position:fixed;left:'+sr.left+'px;top:'+sr.top+'px;width:'+sr.width+'px;height:'+sr.height+'px;border-radius:10px;object-fit:cover;z-index:12050;pointer-events:none;margin:0;will-change:transform,opacity;box-shadow:0 8px 22px rgba(29,78,216,.24),0 0 0 2px #FFF;transform-origin:center center;';
+                  srcLogo.style.opacity = '0';
+                  dstLogo.style.opacity = '0';
+                  document.body.appendChild(flyer);
+                  var dx = (dr.left + dr.width / 2) - (sr.left + sr.width / 2);
+                  var dy = (dr.top + dr.height / 2) - (sr.top + sr.height / 2);
+                  var sc = dr.width / sr.width;
+                  var midX = dx * 0.45 - 18;
+                  var midY = dy * 0.56 - 14;
+                  flyer.animate([
+                    { transform: 'translate3d(0,0,0) scale(1)' },
+                    { transform: 'translate3d('+midX+'px,'+midY+'px,0) scale('+(1 + (sc - 1)*0.38)+')', offset: 0.48 },
+                    { transform: 'translate3d('+dx+'px,'+dy+'px,0) scale('+sc+')' }
+                  ], { duration: 510, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'forwards' });
+                }
+              }
+            }
+            e.classList.add('ff-boot-done');
+            setTimeout(function(){
+              window.__ffSplashBusy = false;
+              if (dstLogo) dstLogo.style.opacity = '';
+              if (flyer && flyer.parentNode) flyer.parentNode.removeChild(flyer);
+              e.hidden = true;
+              window.dispatchEvent(new Event('ff:boot-ready'));
+            }, exitMs);
+          }, wait);
+        }
+      };
+      window.FloodForgeBootSplash.setProgress(26, 'Connecting to Chennai spatial network...');
+      setTimeout(function(){ var e = document.getElementById('ff-boot-splash'); if (e && !e.hidden) window.FloodForgeBootSplash.hide(); }, 12000);
+    })();
   </script>
 
   <div id="map" aria-label="FloodForge Citizen Safe Map"></div>
@@ -530,7 +691,7 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.js.iife.js"></script>
-  <script src="/js/cloudCanvasLayer.js?v=20261222a"></script>
+  <script src="/js/cloudCanvasLayer.js?v=20261222b"></script>
   <script src="/js/cameraProof.js?v=20261222a"></script>
   <script type="module" src="/js/app.js?v=20261222a"></script>
 </body>

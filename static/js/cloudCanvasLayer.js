@@ -296,6 +296,11 @@
       if (this._rafId) return;
       const step = ts => {
         if (!this._map) return;
+        if (window.__ffSplashBusy) {
+          this._lastFrameTs = ts;
+          this._rafId = requestAnimationFrame(step);
+          return;
+        }
         const dt = this._lastFrameTs ? Math.min(0.05, (ts - this._lastFrameTs) / 1000) : 0.016;
         this._lastFrameTs = ts;
         if (!this._reducedMotion) {
