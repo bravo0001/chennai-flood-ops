@@ -788,55 +788,116 @@ function renderResolvedAuditsList(audits) {
 }
 
 // --- Road Network & Viewport Manholes ---
-function loadRoadsOnce() {
-  fetch('/api/roads', { priority: 'low' })
+const adminLoadedRoadFids = new Set();
+let adminRoadsAbort = null;
+let adminRoadsTimer = null;
+let adminBootSplashHidden = false;
+
+function scheduleAdminRoadsRefresh() {
+  clearTimeout(adminRoadsTimer);
+  adminRoadsTimer = setTimeout(refreshAdminRoadsViewport, 180);
+}
+
+function refreshAdminRoadsViewport() {
+  if (adminRoadsAbort) adminRoadsAbort.abort();
+  adminRoadsAbort = new AbortController();
+
+  const b = map.getBounds().pad(0.18);
+  const zoom = Math.round(map.getZoom());
+  const qs = new URLSearchParams({
+    min_lat: b.getSouth().toFixed(6),
+    min_lon: b.getWest().toFixed(6),
+    max_lat: b.getNorth().toFixed(6),
+    max_lon: b.getEast().toFixed(6),
+    zoom: String(zoom),
+    max_features: '3000',
+    include_flooded: '1',
+  });
+
+  fetch(`/api/roads/viewport?${qs.toString()}`, { signal: adminRoadsAbort.signal })
     .then(r => r.json())
     .then(data => {
-      roadSubLayers = [];
-      roadGeoLayer = L.geoJSON(data, {
-        style: computeRoadStyle,
-        onEachFeature: (feat, layer) => {
-          roadSubLayers.push({ feat, layer });
-          layer.on('mouseover', () => {
-            if (hoveredRoadLayer) hoveredRoadLayer.setStyle(computeRoadStyle(hoveredRoadLayer.feature));
-            hoveredRoadLayer = layer;
-            layer.setStyle({ color: '#06B6D4', weight: 5, opacity: 1.0 });
-            const p = feat.properties || {};
-            showRoadInInspector({
-              name: p.name || p.highway || 'Urban Corridor',
-              elevation_msl: p.elevation_msl || 4.0,
-              pipe_dia_mm: p.pipe_dia_mm || 350,
-              depth_cm: p._liveDepth || 0.0,
+      if (roadSubLayers.length > 7500) {
+        roadLayerGroup.clearLayers();
+        roadSubLayers = [];
+        adminLoadedRoadFids.clear();
+        roadGeoLayer = null;
+      }
+
+      const incoming = (data.features || []).filter(feat => {
+        const fid = Number.isInteger(feat.id) ? feat.id : null;
+        if (fid !== null) {
+          if (adminLoadedRoadFids.has(fid)) return false;
+          adminLoadedRoadFids.add(fid);
+        }
+        return true;
+      });
+
+      if (incoming.length) {
+        const layerBatch = L.geoJSON({ type: 'FeatureCollection', features: incoming }, {
+          style: computeRoadStyle,
+          onEachFeature: (feat, layer) => {
+            feat._ffFid = Number.isInteger(feat.id) ? feat.id : roadSubLayers.length;
+            roadSubLayers.push({ feat, layer });
+            layer.on('mouseover', () => {
+              if (hoveredRoadLayer) hoveredRoadLayer.setStyle(computeRoadStyle(hoveredRoadLayer.feature));
+              hoveredRoadLayer = layer;
+              layer.setStyle({ color: '#06B6D4', weight: 5, opacity: 1.0 });
+              const p = feat.properties || {};
+              showRoadInInspector({
+                name: p.name || p.highway || 'Urban Corridor',
+                elevation_msl: p.elevation_msl || 4.0,
+                pipe_dia_mm: p.pipe_dia_mm || 350,
+                depth_cm: p._liveDepth || 0.0,
+              });
             });
-          });
-          layer.on('mouseout', () => {
-            if (hoveredRoadLayer === layer) {
-              layer.setStyle(computeRoadStyle(feat));
-              hoveredRoadLayer = null;
-            }
-          });
-          layer.on('click', e => {
-            L.DomEvent.stopPropagation(e);
-            if (handleDispatchMapPick(e.latlng.lat, e.latlng.lng)) return;
-            selectedChartRoadFeature = feat;
-            const p = feat.properties || {};
-            const focusLbl = document.getElementById('coupling-corridor-lbl');
-            const resetBtn = document.getElementById('btn-coupling-reset');
-            if (focusLbl) focusLbl.textContent = `Street: ${p.name || 'Urban Corridor'}`;
-            if (resetBtn) resetBtn.hidden = false;
-            scheduleCouplingChartDraw();
-            showRoadInInspector({
-              name: p.name || p.highway || 'Urban Corridor',
-              elevation_msl: p.elevation_msl || 4.0,
-              pipe_dia_mm: p.pipe_dia_mm || 350,
-              depth_cm: p._liveDepth || 0.0,
+            layer.on('mouseout', () => {
+              if (hoveredRoadLayer === layer) {
+                layer.setStyle(computeRoadStyle(feat));
+                hoveredRoadLayer = null;
+              }
             });
-          });
-        },
-      }).addTo(roadLayerGroup);
-      recalculateAdminSimulation();
+            layer.on('click', e => {
+              L.DomEvent.stopPropagation(e);
+              if (handleDispatchMapPick(e.latlng.lat, e.latlng.lng)) return;
+              selectedChartRoadFeature = feat;
+              const p = feat.properties || {};
+              const focusLbl = document.getElementById('coupling-corridor-lbl');
+              const resetBtn = document.getElementById('btn-coupling-reset');
+              if (focusLbl) focusLbl.textContent = `Street: ${p.name || 'Urban Corridor'}`;
+              if (resetBtn) resetBtn.hidden = false;
+              scheduleCouplingChartDraw();
+              showRoadInInspector({
+                name: p.name || p.highway || 'Urban Corridor',
+                elevation_msl: p.elevation_msl || 4.0,
+                pipe_dia_mm: p.pipe_dia_mm || 350,
+                depth_cm: p._liveDepth || 0.0,
+              });
+            });
+          },
+        });
+        if (!roadGeoLayer) {
+          roadGeoLayer = layerBatch.addTo(roadLayerGroup);
+        } else {
+          layerBatch.eachLayer(l => roadGeoLayer.addLayer(l));
+        }
+      }
+
+      recalculateAdminSimulation(null, 20);
+      if (!adminBootSplashHidden) {
+        adminBootSplashHidden = true;
+        window.FloodForgeBootSplash?.hide();
+      }
     })
-    .catch(err => console.error('Roads err:', err));
+    .catch(err => {
+      if (err.name !== 'AbortError') {
+        console.error('Roads err:', err);
+        if (!adminBootSplashHidden) {
+          adminBootSplashHidden = true;
+          window.FloodForgeBootSplash?.hide();
+        }
+      }
+    });
 }
 
 function scheduleManholesRefresh() {
@@ -1532,7 +1593,11 @@ function renderDrainageCouplingChart() {
 })();
 
 // --- Boot Operational Command Center ---
-map.on('moveend', scheduleManholesRefresh);
+window.FloodForgeBootSplash?.setProgress(52, 'Streaming viewport roads & drainage telemetry...');
+map.on('moveend', () => {
+  scheduleManholesRefresh();
+  scheduleAdminRoadsRefresh();
+});
 map.on('zoomend', () => {
   if (roadGeoLayer) roadGeoLayer.setStyle(computeRoadStyle);
 });
@@ -1540,5 +1605,5 @@ scheduleCouplingChartDraw();
 refreshAdminOverview();
 refreshManholesViewport();
 loadHospitalsOnce();
-loadRoadsOnce();
+refreshAdminRoadsViewport();
 fetchAdminNowcast();

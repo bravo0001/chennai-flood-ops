@@ -65,6 +65,10 @@ export class MapController {
     this.rawRoadsData = null;
     this.roadGeoLayer = null;
     this.roadSubLayers = [];
+    this.loadedRoadFids = new Set();
+    this.roadsAbort = null;
+    this.roadsStreamTimer = null;
+    this._initialRoadsSignaled = false;
     this.hoveredLayer = null;
     this.selectedRoadFeat = null;
     this.selectedRoadLayer = null;
@@ -162,6 +166,7 @@ export class MapController {
         this.scheduleManholesRefresh();
       } else if (this.map.getZoom() >= 13 && this.map.hasLayer(this.layers.roads)) {
         this.updateRoadZoomLod();
+        this.scheduleViewportRoads();
       }
     });
     this.map.on('zoomend', () => {
@@ -172,10 +177,10 @@ export class MapController {
     });
 
     this.loadServiceBoundary();
-    this.loadRoads();
     this.loadAdminOverlays();
     if (this.spatialMode === 'municipal') {
       this.loadHospitals();
+      this.loadRoadsNear(13.045, 80.23);
       this.refreshManholesViewport(false);
     } else {
       this.detectInitialCitizenLocation();
@@ -183,7 +188,7 @@ export class MapController {
   }
 
   detectInitialCitizenLocation() {
-    const fallback = () => this.setUserLocation(13.0418, 80.2341, 'T. Nagar', true);
+    const fallback = () => this.setUserLocation(13.0418, 80.2341, 'T. Nagar', true, 0);
     if (!navigator.geolocation) {
       fallback();
       return;
@@ -348,6 +353,7 @@ export class MapController {
     clearTimeout(this.nearbyTimer);
     this.nearbyTimer = setTimeout(() => {
       this.fetchNearbyAssets(lat, lon, this.radiusMeters);
+      this.loadRoadsNear(lat, lon);
     }, debounceMs);
   }
 
@@ -593,28 +599,96 @@ export class MapController {
     setTimeout(() => this.layers.pulse.removeLayer(ring), 2600);
   }
 
+  scheduleViewportRoads() {
+    clearTimeout(this.roadsStreamTimer);
+    this.roadsStreamTimer = setTimeout(() => {
+      if (!this.map) return;
+      const b = this.map.getBounds().pad(0.15);
+      const qs = new URLSearchParams({
+        min_lat: b.getSouth().toFixed(6),
+        min_lon: b.getWest().toFixed(6),
+        max_lat: b.getNorth().toFixed(6),
+        max_lon: b.getEast().toFixed(6),
+        zoom: String(Math.round(this.map.getZoom())),
+        max_features: '1800',
+        include_flooded: '1',
+      });
+      this._streamRoadsFromUrl(`/api/roads/viewport?${qs.toString()}`, true);
+    }, 240);
+  }
+
+  async loadRoadsNear(lat, lon) {
+    const qs = new URLSearchParams({
+      lat: Number(lat).toFixed(5),
+      lon: Number(lon).toFixed(5),
+      radius_m: '2200',
+      max_local: '1600',
+      include_flooded: '1',
+      max_flooded: '350',
+    });
+    return this._streamRoadsFromUrl(`/api/roads/nearby?${qs.toString()}`, true);
+  }
+
   async loadRoads() {
+    const u = this.userLocation || { lat: 13.0418, lon: 80.2341 };
+    return this.loadRoadsNear(u.lat, u.lon);
+  }
+
+  async _streamRoadsFromUrl(url, merge = true) {
+    if (this.roadsAbort) this.roadsAbort.abort();
+    this.roadsAbort = new AbortController();
     try {
-      const res = await fetch('/api/roads');
-      this.rawRoadsData = await res.json();
-      this.buildRoadLayer();
+      const res = await fetch(url, { signal: this.roadsAbort.signal });
+      if (!res.ok) return;
+      const geojson = await res.json();
+      if (!merge || this.roadSubLayers.length > 6500) {
+        this.rawRoadsData = geojson;
+        this.buildRoadLayer(geojson, false);
+      } else {
+        this.buildRoadLayer(geojson, true);
+      }
       this.applySimulation(this.simParams);
-      if (this.onDataReady) this.onDataReady('roads', this.rawRoadsData);
+      if (!this._initialRoadsSignaled) {
+        this._initialRoadsSignaled = true;
+        if (this.onDataReady) this.onDataReady('roads', geojson);
+      }
     } catch (err) {
-      console.error('Roads fetch error:', err);
+      if (err.name !== 'AbortError') {
+        console.error('Roads fetch error:', err);
+        if (!this._initialRoadsSignaled) {
+          this._initialRoadsSignaled = true;
+          if (this.onDataReady) this.onDataReady('roads', null);
+        }
+      }
     }
   }
 
-  buildRoadLayer() {
-    if (!this.rawRoadsData) return;
-    this.layers.roads.clearLayers();
-    this.roadSubLayers = [];
+  buildRoadLayer(geojsonData = this.rawRoadsData, merge = false) {
+    if (!geojsonData) return;
+    if (!merge || !this.roadGeoLayer) {
+      this.layers.roads.clearLayers();
+      this.roadSubLayers = [];
+      this.loadedRoadFids.clear();
+      this.roadGeoLayer = null;
+    }
 
-    let roadIdxCounter = 0;
-    this.roadGeoLayer = L.geoJSON(this.rawRoadsData, {
+    const incoming = (geojsonData.features || []).filter(feat => {
+      const fid = Number.isInteger(feat.id) ? feat.id : (Number.isInteger(feat._ffFid) ? feat._ffFid : null);
+      if (fid !== null) {
+        if (this.loadedRoadFids.has(fid)) return false;
+        this.loadedRoadFids.add(fid);
+      }
+      return true;
+    });
+
+    if (!incoming.length) return;
+    const filteredGeoJson = { type: 'FeatureCollection', features: incoming };
+
+    let roadIdxCounter = this.roadSubLayers.length;
+    const bindLayer = L.geoJSON(filteredGeoJson, {
       style: feat => this.computeRoadStyle(feat),
       onEachFeature: (feat, layer) => {
-        const fid = roadIdxCounter++;
+        const fid = Number.isInteger(feat.id) ? feat.id : roadIdxCounter++;
         feat._ffFid = fid;
         const coords = feat.geometry?.coordinates || [];
         if (coords.length) {
@@ -648,7 +722,13 @@ export class MapController {
         });
       },
     });
-    this.layers.roads.addLayer(this.roadGeoLayer);
+
+    if (!this.roadGeoLayer) {
+      this.roadGeoLayer = bindLayer;
+      this.layers.roads.addLayer(this.roadGeoLayer);
+    } else {
+      bindLayer.eachLayer(l => this.roadGeoLayer.addLayer(l));
+    }
     this.emitCounts();
   }
 
@@ -902,7 +982,8 @@ export class MapController {
       const hotspots = [];
       for (let i = 0; i < this.roadSubLayers.length; i++) {
         const { feat, layer } = this.roadSubLayers[i];
-        const d = Number(depthsMap[String(i)] || 0);
+        const fid = Number.isInteger(feat._ffFid) ? feat._ffFid : i;
+        const d = Number(depthsMap[String(fid)] || 0);
         feat.properties._liveDepth = d;
         if (layer !== this.hoveredLayer && layer !== this.selectedRoadLayer) {
           layer.setStyle(this._styleForDepth(feat, d));

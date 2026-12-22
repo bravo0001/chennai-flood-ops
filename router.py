@@ -42,6 +42,15 @@ class FloodRouter:
         self._astar_parent = array("I", [0]) * self.num_nodes
         self._astar_pedge = array("I", [0]) * self.num_nodes
 
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        state.pop("_astar_lock", None)
+        return state
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self._astar_lock = threading.Lock()
+
     @staticmethod
     def haversine(lat1, lon1, lat2, lon2):
         phi1 = math.radians(lat1)

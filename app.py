@@ -2,29 +2,23 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
-import gc
-import gzip
-import json
 import math
 import os
-import shutil
 import threading
+import time
 from typing import Any, Optional
 import uvicorn
-from hydraulics import HydraulicsIndex
-from router import FloodRouter
-from drainage_manager import ManholeManager
+from prebuild_cache import (
+    HOSPITALS_GEOJSON_PATH,
+    ROADS_GEOJSON_PATH,
+    ROADS_GZ_PATH,
+    build_all_caches,
+)
 from services.admin_gis_store import AdminGisStore, MARKING_CATEGORIES
 from services.nowcast_orchestrator import NowcastOrchestrator
 from services.rewards_store import RewardsStore
-from services.road_ward_index import RoadSpatialIndex
-from engine.spatial_index import SpatialAssetIndex
-
-ROADS_GEOJSON_PATH = "chennai_roads_elevated.geojson"
-HOSPITALS_GEOJSON_PATH = "chennai_hospitals.geojson"
-ROADS_GZ_PATH = os.path.join("cache", "roads_elevated.geojson.gz")
 
 app = FastAPI(title="Chennai Flood Early Warning & Emergency Navigation")
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -46,54 +40,17 @@ async def disable_static_ui_cache(request: Request, call_next):
     return response
 
 
-def _ensure_gzipped_roads_cache():
-    """Pre-compress the 37.8 MB roads GeoJSON to disk in 1 MB chunks (~0 MB RAM)."""
-    if not os.path.exists(ROADS_GEOJSON_PATH):
-        return
-    src_mtime = os.path.getmtime(ROADS_GEOJSON_PATH)
-    if os.path.exists(ROADS_GZ_PATH) and os.path.getmtime(ROADS_GZ_PATH) >= src_mtime:
-        return
-    os.makedirs(os.path.dirname(ROADS_GZ_PATH), exist_ok=True)
-    tmp_path = ROADS_GZ_PATH + ".tmp"
-    with open(ROADS_GEOJSON_PATH, "rb") as f_in, gzip.open(tmp_path, "wb", compresslevel=6) as f_out:
-        shutil.copyfileobj(f_in, f_out, length=1024 * 1024)
-    os.replace(tmp_path, ROADS_GZ_PATH)
-
-
-def safe_load_geojson(filepath: str, default_features: list = None):
-    """Safely loads a GeoJSON file; falls back to default structure if empty or missing."""
-    default = {"type": "FeatureCollection", "features": default_features or []}
-    if os.path.exists(filepath) and os.path.getsize(filepath) > 0:
-        try:
-            with open(filepath, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception as e:
-            print(f"Warning: Failed to parse {filepath}: {e}. Using fallback.")
-            return default
-    print(f"Warning: {filepath} is missing or 0 bytes. Using fallback.")
-    return default
-
+_boot_t0 = time.perf_counter()
 print("Initializing Chennai Geo-Data into Memory...")
-with open(ROADS_GEOJSON_PATH, "r", encoding="utf-8") as f:
-    roads_data = json.load(f)
-
-num_roads = len(roads_data.get("features", []))
-hydraulics_index = HydraulicsIndex(roads_data)
-road_spatial_index = RoadSpatialIndex(roads_data)
-router = FloodRouter(roads_data)
-manhole_mgr = ManholeManager(ROADS_GEOJSON_PATH, roads_data=roads_data)
-spatial_index = SpatialAssetIndex(
-    manhole_mgr=manhole_mgr,
-    hospitals_geojson_path=HOSPITALS_GEOJSON_PATH,
-    road_spatial_index=road_spatial_index,
-)
-spatial_index.query_nearby_assets(13.0418, 80.2341, 2000.0, manhole_mgr=manhole_mgr)
-
-# Release the 170+ MB parsed GeoJSON dict tree immediately after building compact indices
-del roads_data
-gc.collect()
-
-_ensure_gzipped_roads_cache()
+(
+    num_roads,
+    hydraulics_index,
+    road_spatial_index,
+    router,
+    manhole_mgr,
+    spatial_index,
+    road_store,
+) = build_all_caches(force=False)
 
 _sim_lock = threading.Lock()
 _last_sim_params = (25.0, 60.0, 0.5)
@@ -125,7 +82,64 @@ def _sync_choked_manholes_and_recalibrate():
 
 _sync_choked_manholes_and_recalibrate()
 
-print(f"Loaded {num_roads} roads (compact CSR + array indices ready).")
+_boot_ms = round((time.perf_counter() - _boot_t0) * 1000.0, 1)
+print(f"Loaded {num_roads} roads in {_boot_ms} ms (binary snapshot + spatial index ready).")
+
+
+@app.get("/api/boot-status")
+def get_boot_status():
+    return {
+        "status": "ready",
+        "roads_count": num_roads,
+        "manholes_count": int(manhole_mgr._count),
+        "boot_ms": _boot_ms,
+    }
+
+
+@app.get("/api/roads/nearby")
+def get_roads_nearby(
+    lat: float = 13.0418,
+    lon: float = 80.2341,
+    radius_m: float = 2800.0,
+    max_local: int = 3200,
+    include_flooded: bool = True,
+    max_flooded: int = 600,
+):
+    payload = road_store.query_nearby_bytes(
+        hydraulics_index=hydraulics_index,
+        road_depths=router._road_depths,
+        lat=lat,
+        lon=lon,
+        radius_m=radius_m,
+        max_local=min(max(max_local, 200), 6000),
+        include_flooded=include_flooded,
+        max_flooded=min(max(max_flooded, 0), 1200),
+    )
+    return Response(content=payload, media_type="application/json")
+
+
+@app.get("/api/roads/viewport")
+def get_roads_viewport(
+    min_lat: float,
+    min_lon: float,
+    max_lat: float,
+    max_lon: float,
+    zoom: int = 13,
+    max_features: int = 3500,
+    include_flooded: bool = True,
+):
+    payload = road_store.query_viewport_bytes(
+        road_spatial_index=road_spatial_index,
+        road_depths=router._road_depths,
+        min_lat=min_lat,
+        max_lat=max_lat,
+        min_lon=min_lon,
+        max_lon=max_lon,
+        zoom=zoom,
+        max_features=min(max(max_features, 300), 6000),
+        include_flooded=include_flooded,
+    )
+    return Response(content=payload, media_type="application/json")
 
 
 # Endpoints for Frontend Map Layers (streamed from disk with zero Python heap retention)

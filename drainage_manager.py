@@ -18,7 +18,7 @@ MH_ID_OFFSET = 1001
 
 
 class ManholeManager:
-    def __init__(self, roads_geojson_path="chennai_roads_elevated.geojson", roads_data=None):
+    def __init__(self, roads_geojson_path="chennai_roads_elevated.geojson", roads_data=None, base_snapshot=None):
         # Compact typed arrays instead of 223k Python tuples & string IDs (~9 MB vs ~64 MB)
         self._lons = array("d")
         self._lats = array("d")
@@ -40,7 +40,29 @@ class ManholeManager:
 
         self.load_incidents()
         self.load_overrides()
-        self.generate_municipal_manholes(roads_geojson_path, roads_data=roads_data)
+        if base_snapshot is not None:
+            self._lons = base_snapshot["lons"]
+            self._lats = base_snapshot["lats"]
+            self._elevs = base_snapshot["elevs"]
+            self._street_ids = base_snapshot["street_ids"]
+            self._street_pool = base_snapshot["street_pool"]
+            self._count = base_snapshot["count"]
+            self._grid = base_snapshot["grid"]
+            self._cell_stats = base_snapshot["cell_stats"]
+        else:
+            self.generate_municipal_manholes(roads_geojson_path, roads_data=roads_data)
+
+    def export_base_snapshot(self):
+        return {
+            "lons": self._lons,
+            "lats": self._lats,
+            "elevs": self._elevs,
+            "street_ids": self._street_ids,
+            "street_pool": self._street_pool,
+            "count": self._count,
+            "grid": self._grid,
+            "cell_stats": self._cell_stats,
+        }
 
     @staticmethod
     def _id_for_idx(rec_idx):

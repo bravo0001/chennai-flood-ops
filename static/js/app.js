@@ -1,9 +1,9 @@
-import { RoleManager } from './roleManager.js?v=20261216o';
-import { MapController } from './mapController.js?v=20261216o';
-import { TimelineController } from './timelineController.js?v=20261216o';
-import { RoutingController } from './routingController.js?v=20261216o';
-import { TelemetryDrawer } from './telemetryDrawer.js?v=20261216o';
-import { initFloodForgeTour } from './tourController.js?v=20261216o';
+import { RoleManager } from './roleManager.js?v=20261222a';
+import { MapController } from './mapController.js?v=20261222a';
+import { TimelineController } from './timelineController.js?v=20261222a';
+import { RoutingController } from './routingController.js?v=20261222a';
+import { TelemetryDrawer } from './telemetryDrawer.js?v=20261222a';
+import { initFloodForgeTour } from './tourController.js?v=20261222a';
 
 let toastTimer = null;
 function showToast(msg) {
@@ -27,11 +27,13 @@ const mapCtrl = new MapController({
   onNearbyUpdate: data => {
     telemetryDrawer.updateNearbyHospitalsCard(data);
     telemetryDrawer.refreshRewardsWallet(false);
+    window.FloodForgeBootSplash?.setProgress(72, 'Loaded local hospitals & 2 km drain network...');
   },
   onDataReady: kind => {
     if (kind === 'roads') {
       const skel = document.getElementById('loading-skeleton');
       if (skel) skel.hidden = true;
+      window.FloodForgeBootSplash?.hide();
       recalculateSimulation();
     }
   },
@@ -233,6 +235,7 @@ function initShellControls() {
 }
 
 // Boot Citizen Safe Map
+window.FloodForgeBootSplash?.setProgress(48, 'Loading local street network & hospitals...');
 roleMgr.init();
 mapCtrl.init();
 timelineCtrl.init();

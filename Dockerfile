@@ -12,6 +12,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Saara project code copy karein
 COPY . .
 
+# Pre-build binary spatial snapshot & compressed GeoJSON cache for < 1s container cold starts
+RUN python prebuild_cache.py
+
 # Cloud Run / Azure Container Apps dynamic PORT (default 8080) & lean OpenBLAS threads
 ENV PORT=8080
 ENV OPENBLAS_NUM_THREADS=1

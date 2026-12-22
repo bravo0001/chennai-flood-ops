@@ -370,6 +370,21 @@ export function initFloodForgeTour({
   });
 
   function initWelcomeAndAutoTour() {
+    const bootSplash = document.getElementById('ff-boot-splash');
+    if (bootSplash && !bootSplash.hidden) {
+      let fired = false;
+      const resume = () => {
+        if (fired) return;
+        fired = true;
+        window.removeEventListener('ff:boot-ready', resume);
+        clearTimeout(t);
+        initWelcomeAndAutoTour();
+      };
+      window.addEventListener('ff:boot-ready', resume, { once: true });
+      const t = setTimeout(resume, 4500);
+      return;
+    }
+
     if (portal === 'citizen' && welcomeBackdrop) {
       let welcomeSeen = false;
       try {

@@ -12,9 +12,39 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.css" />
-  <link rel="stylesheet" href="/admin.css?v=20261216l" />
+  <link rel="stylesheet" href="/admin.css?v=20261222a" />
+  <style>
+    .ff-boot-splash{position:fixed;inset:0;z-index:12000;display:flex;align-items:center;justify-content:center;background:#F8FAFC;transition:opacity .24s ease;font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif}
+    .ff-boot-splash.ff-boot-done{opacity:0;pointer-events:none}
+    .ff-boot-splash[hidden]{display:none!important}
+    .ff-boot-card{width:min(380px,88vw);background:#FFF;border:1px solid #E2E8F0;border-radius:16px;padding:24px 26px;box-shadow:0 16px 40px rgba(15,23,42,.10);text-align:center}
+    .ff-boot-logo{width:52px;height:52px;border-radius:12px;object-fit:cover;margin-bottom:10px;box-shadow:0 2px 8px rgba(29,78,216,.18)}
+    .ff-boot-title{margin:0;font-size:19px;font-weight:800;color:#0F172A;letter-spacing:-.02em}
+    .ff-boot-sub{margin:3px 0 16px;font-size:12.5px;color:#64748B;font-weight:500}
+    .ff-boot-track{width:100%;height:7px;background:#E2E8F0;border-radius:999px;overflow:hidden}
+    .ff-boot-bar{height:100%;width:14%;background:linear-gradient(90deg,#1D4ED8,#0284C7);border-radius:999px;transition:width .22s ease}
+    .ff-boot-meta{display:flex;justify-content:space-between;align-items:center;margin-top:9px;font-size:11.5px;color:#475569}
+    .ff-boot-pct{font-family:'JetBrains Mono',monospace;font-weight:600;color:#1D4ED8}
+  </style>
 </head>
 <body>
+  <div id="ff-boot-splash" class="ff-boot-splash" role="status" aria-live="polite">
+    <div class="ff-boot-card">
+      <img src="/img/floodforge-logo.png" alt="FloodForge" class="ff-boot-logo" width="52" height="52" />
+      <h1 class="ff-boot-title">FloodForge</h1>
+      <p class="ff-boot-sub">Municipal Command Center</p>
+      <div class="ff-boot-track"><div id="ff-boot-bar" class="ff-boot-bar"></div></div>
+      <div class="ff-boot-meta">
+        <span id="ff-boot-stage">Initializing command workspace...</span>
+        <span id="ff-boot-pct" class="ff-boot-pct">15%</span>
+      </div>
+    </div>
+  </div>
+  <script>
+    window.FloodForgeBootSplash={setProgress:function(p,m){var b=document.getElementById('ff-boot-bar'),s=document.getElementById('ff-boot-stage'),t=document.getElementById('ff-boot-pct'),c=Math.max(0,Math.min(100,Math.round(p)));if(b)b.style.width=c+'%';if(s&&m)s.textContent=m;if(t)t.textContent=c+'%';},hide:function(){var e=document.getElementById('ff-boot-splash');if(!e||e.hidden)return;this.setProgress(100,'Ready');e.classList.add('ff-boot-done');setTimeout(function(){e.hidden=true;window.dispatchEvent(new Event('ff:boot-ready'));},240);}};
+    window.FloodForgeBootSplash.setProgress(24,'Connecting to city-wide telemetry...');
+    setTimeout(function(){var e=document.getElementById('ff-boot-splash');if(e&&!e.hidden)window.FloodForgeBootSplash.hide();},12000);
+  </script>
   <div id="admin-map" aria-label="FloodForge Municipal Command Map"></div>
 
   <!-- Solid 52px Executive Top Header -->
@@ -312,11 +342,11 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.js.iife.js"></script>
-  <script src="/js/cloudCanvasLayer.js?v=20261216p"></script>
-  <script src="/js/cameraProof.js?v=20261216l"></script>
-  <script src="/admin.js?v=20261216l"></script>
+  <script src="/js/cloudCanvasLayer.js?v=20261222a"></script>
+  <script src="/js/cameraProof.js?v=20261222a"></script>
+  <script src="/admin.js?v=20261222a"></script>
   <script type="module">
-    import { initFloodForgeTour } from '/js/tourController.js?v=20261216o';
+    import { initFloodForgeTour } from '/js/tourController.js?v=20261222a';
     initFloodForgeTour({ portal: 'admin' });
   </script>
 </body>
