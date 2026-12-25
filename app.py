@@ -9,6 +9,7 @@ import os
 import threading
 import time
 from typing import Any, Optional
+import numpy as np
 import uvicorn
 from prebuild_cache import (
     HOSPITALS_GEOJSON_PATH,
@@ -19,6 +20,9 @@ from prebuild_cache import (
 from services.admin_gis_store import AdminGisStore, MARKING_CATEGORIES
 from services.nowcast_orchestrator import NowcastOrchestrator
 from services.rewards_store import RewardsStore
+from services.research_analytics import build_area_research_brief
+from services.hydraulics_physics import PhysicsHydraulicsIndex
+from services.gcc_wards_index import GccWardsIndex
 
 app = FastAPI(title="Chennai Flood Early Warning & Emergency Navigation")
 app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -35,7 +39,7 @@ app.add_middleware(
 async def disable_static_ui_cache(request: Request, call_next):
     response = await call_next(request)
     path = request.url.path
-    if path in ("/", "/admin") or path.endswith((".html", ".css", ".js")):
+    if path in ("/", "/admin", "/rewards", "/coupons", "/research", "/science") or path.endswith((".html", ".css", ".js")):
         response.headers["Cache-Control"] = "no-cache, must-revalidate"
     return response
 
@@ -54,10 +58,37 @@ print("Initializing Chennai Geo-Data into Memory...")
 
 _sim_lock = threading.Lock()
 _last_sim_params = (25.0, 60.0, 0.5)
+_last_sim_ward_id: Optional[int] = None
+_last_sim_mode: str = "legacy"
+_physics_index: Optional[PhysicsHydraulicsIndex] = None
 nowcast_orchestrator = NowcastOrchestrator()
 admin_gis_store = AdminGisStore()
 admin_gis_store.sync_all_ward_road_stats(road_spatial_index)
 rewards_store = RewardsStore()
+gcc_wards_index = GccWardsIndex.load_or_build(road_spatial_index, manhole_mgr)
+
+
+def _normalize_ward_id(ward_id: Optional[int]) -> Optional[int]:
+    if ward_id is None:
+        return None
+    try:
+        wid = int(ward_id)
+    except (TypeError, ValueError):
+        return None
+    if wid <= 0:
+        return None
+    if gcc_wards_index.wards_meta and wid not in gcc_wards_index.wards_meta:
+        return None
+    return wid
+
+
+def _apply_ward_mask(depths: np.ndarray, ward_id: Optional[int]) -> np.ndarray:
+    wid = _normalize_ward_id(ward_id)
+    if wid is None or len(gcc_wards_index.road_ward_ids) == 0:
+        return depths
+    masked = np.array(depths, dtype=np.float32, copy=True)
+    masked[gcc_wards_index.road_ward_ids != wid] = 0.0
+    return masked
 
 
 def _sync_choked_manholes_and_recalibrate():
@@ -75,7 +106,7 @@ def _sync_choked_manholes_and_recalibrate():
 
     affected = hydraulics_index.update_choked_roads(blocked_coords, radius_m=220.0)
     params = _last_sim_params or (25.0, 60.0, 0.5)
-    depths = hydraulics_index.compute_depths(*params)
+    depths = _apply_ward_mask(hydraulics_index.compute_depths(*params), _last_sim_ward_id)
     router.update_flood_depths_array(depths)
     return affected
 
@@ -219,6 +250,8 @@ class SimRequest(BaseModel):
     lat: Optional[float] = None
     lon: Optional[float] = None
     sparse: bool = False
+    engine_mode: str = "legacy"
+    ward_id: Optional[int] = None
 
 
 class RouteRequest(BaseModel):
@@ -234,6 +267,7 @@ class RouteRequest(BaseModel):
     vehicle_profile: str = "ambulance"
     avoid_points: Optional[list[list[float]]] = None
     avoid_road_ids: Optional[list[int]] = None
+    ward_id: Optional[int] = None
 
 
 def _resolve_nowcast_rain(nc: dict, horizon_min: int, fallback_rain: float) -> float:
@@ -244,21 +278,54 @@ def _resolve_nowcast_rain(nc: dict, horizon_min: int, fallback_rain: float) -> f
     return float(nc.get("summary", {}).get("peak_rain_mm_hr", fallback_rain))
 
 
-def _sync_simulation_weights(rain_intensity, duration_min, drain_factor, force=False):
-    global _last_sim_params
+def _get_physics_index() -> PhysicsHydraulicsIndex:
+    global _physics_index
+    if _physics_index is None:
+        _physics_index = PhysicsHydraulicsIndex.load_or_build(ROADS_GEOJSON_PATH)
+    return _physics_index
+
+
+def _sync_simulation_weights(
+    rain_intensity,
+    duration_min,
+    drain_factor,
+    force=False,
+    engine_mode="legacy",
+    ward_id: Optional[int] = None,
+):
+    global _last_sim_params, _last_sim_ward_id, _last_sim_mode
+    mode = str(engine_mode or "legacy").strip().lower()
+    wid = _normalize_ward_id(ward_id)
     params = (float(rain_intensity), float(duration_min), float(drain_factor))
+    if mode == "physics":
+        with _sim_lock:
+            phys = _get_physics_index()
+            depths, phys_summary = phys.simulate(
+                *params,
+                choked_mask=getattr(hydraulics_index, "_choked_mask", None),
+            )
+            depths = _apply_ward_mask(depths, wid)
+            router.update_flood_depths_array(depths)
+            _last_sim_params = params
+            _last_sim_ward_id = wid
+            _last_sim_mode = mode
+            return depths, phys_summary
+
     with _sim_lock:
-        if not force and _last_sim_params == params:
+        if not force and _last_sim_params == params and _last_sim_ward_id == wid and _last_sim_mode == mode:
             return None
         depths = hydraulics_index.compute_depths(*params)
+        depths = _apply_ward_mask(depths, wid)
         router.update_flood_depths_array(depths)
         _last_sim_params = params
+        _last_sim_ward_id = wid
+        _last_sim_mode = mode
         return depths
 
 
 # Simulation Calculation Endpoint
 @app.post("/api/simulate")
-async def simulate(req: SimRequest):
+async def simulate(req: SimRequest, engine_mode: Optional[str] = None):
     rain_intensity = req.rain_intensity
     nowcast_meta = None
     if req.use_nowcast:
@@ -271,9 +338,21 @@ async def simulate(req: SimRequest):
             "bearing_deg": nc["fused_vector"]["bearing_deg"],
         }
 
-    depths = _sync_simulation_weights(
-        rain_intensity, req.duration_min, req.drain_factor, force=True
+    mode = (engine_mode or req.engine_mode or "legacy").strip().lower()
+    wid = _normalize_ward_id(req.ward_id)
+    sim_out = _sync_simulation_weights(
+        rain_intensity,
+        req.duration_min,
+        req.drain_factor,
+        force=True,
+        engine_mode=mode,
+        ward_id=wid,
     )
+    if mode == "physics":
+        depths, phys_summary = sim_out
+    else:
+        depths, phys_summary = sim_out, None
+
     if req.sparse:
         resp = {
             "depths": {str(i): round(float(depths[i]), 1) for i in range(len(depths)) if depths[i] >= 1.5},
@@ -281,6 +360,14 @@ async def simulate(req: SimRequest):
         }
     else:
         resp = {"depths": {str(i): round(depths[i], 1) for i in range(len(depths))}}
+    resp["ward_id"] = wid
+    if wid is not None and gcc_wards_index.wards_meta:
+        meta = gcc_wards_index.wards_meta.get(wid) or {}
+        resp["ward_name"] = meta.get("ward_name") or f"Ward {wid}"
+        resp["zone_name"] = meta.get("zone_name") or ""
+    if mode == "physics":
+        resp["engine_mode"] = "physics"
+        resp["physics_summary"] = phys_summary
     if nowcast_meta is not None:
         resp["nowcast"] = nowcast_meta
     return resp
@@ -304,7 +391,13 @@ async def get_safe_route(req: RouteRequest):
         nc = await nowcast_orchestrator.get_nowcast(lat=mid_lat, lon=mid_lon)
         rain_intensity = _resolve_nowcast_rain(nc, req.horizon_min, req.rain_intensity)
 
-    _sync_simulation_weights(rain_intensity, req.duration_min, req.drain_factor)
+    _sync_simulation_weights(
+        rain_intensity,
+        req.duration_min,
+        req.drain_factor,
+        engine_mode=_last_sim_mode,
+        ward_id=req.ward_id if req.ward_id is not None else _last_sim_ward_id,
+    )
     avoid_fids: set[int] = set()
     for fid in req.avoid_road_ids or []:
         if 0 <= int(fid) < num_roads:
@@ -382,11 +475,34 @@ def get_manholes_viewport(
     )
 
 
+@app.get("/api/manholes/{mh_id}/history")
+def get_manhole_complaint_history(mh_id: str):
+    hist = manhole_mgr.get_manhole_history(mh_id)
+    if hist is None:
+        return JSONResponse(status_code=404, content={"status": "error", "message": "Manhole not found"})
+    return JSONResponse(content=hist)
+
+
 @app.get("/api/manholes/{mh_id}")
 def get_manhole_detail(mh_id: str):
     detail = manhole_mgr.get_manhole_details(mh_id)
     if detail is None:
         return JSONResponse(status_code=404, content={"status": "error", "message": "Manhole not found"})
+    lat = detail.get("lat")
+    lon = detail.get("lon")
+    if lat is not None and lon is not None:
+        r_idx = hydraulics_index.nearest_road(float(lat), float(lon))
+        if 0 <= r_idx < len(router._road_depths):
+            detail["road_depth_cm"] = round(float(router._road_depths[r_idx]), 1)
+        if gcc_wards_index.wards_meta:
+            idx = manhole_mgr._idx_from_id(mh_id)
+            if idx is not None and idx < len(gcc_wards_index.manhole_ward_ids):
+                wid = int(gcc_wards_index.manhole_ward_ids[idx])
+                if wid > 0:
+                    wmeta = gcc_wards_index.wards_meta.get(wid) or {}
+                    detail["ward_id"] = wid
+                    detail["ward_name"] = wmeta.get("ward_name") or f"Ward {wid}"
+                    detail["zone_name"] = wmeta.get("zone_name") or "Greater Chennai Corporation"
     return JSONResponse(content=detail)
 
 
@@ -531,6 +647,7 @@ def report_manhole(req: ReportRequest):
 class ResolveRequest(BaseModel):
     id: str
     notes: str = ""
+    resolution_notes: str = ""
     proof_image_base64: str = ""
     image_base64: str = ""
     reporter_lat: Optional[float] = None
@@ -556,7 +673,7 @@ def resolve_manhole(req: ResolveRequest):
         distance_m=verified_dist,
         capture_mode=req.capture_mode,
         demo_override=req.demo_override,
-        resolution_notes=req.notes,
+        resolution_notes=req.notes or req.resolution_notes,
     )
     res["distance_m"] = round(float(verified_dist), 1) if verified_dist is not None else None
     res["affected_roads"] = _sync_choked_manholes_and_recalibrate()
@@ -580,6 +697,57 @@ def _verify_manhole_and_unlock(mh_id: str) -> dict[str, Any]:
 @app.post("/api/manhole/verify")
 def verify_manhole_post(req: VerifyManholeRequest):
     return _verify_manhole_and_unlock(req.id)
+
+
+class ConfirmIncidentRequest(BaseModel):
+    citizen_id: str = ""
+    citizen_name: str = ""
+
+
+class RejectIncidentRequest(BaseModel):
+    reason: str = "Photo unclear"
+
+
+@app.post("/api/manhole/{mh_id}/confirm")
+def confirm_manhole_incident(mh_id: str, req: ConfirmIncidentRequest):
+    status_code, payload = manhole_mgr.confirm_incident(
+        mh_id=mh_id,
+        citizen_id=req.citizen_id,
+        citizen_name=req.citizen_name,
+    )
+    if status_code != 200:
+        return JSONResponse(status_code=status_code, content=payload)
+    if payload.get("community_status") == "COMMUNITY_VERIFIED":
+        payload["affected_roads"] = _sync_choked_manholes_and_recalibrate()
+        payload["awarded_credits"] = rewards_store.award_credits_for_manhole(mh_id)
+    return payload
+
+
+@app.delete("/api/manhole/{mh_id}")
+def delete_citizen_manhole_report(mh_id: str, citizen_id: str = ""):
+    status_code, payload = manhole_mgr.delete_incident_by_citizen(mh_id, citizen_id)
+    if status_code != 200:
+        return JSONResponse(status_code=status_code, content=payload)
+    payload["affected_roads"] = _sync_choked_manholes_and_recalibrate()
+    return payload
+
+
+@app.get("/api/citizen/activity")
+def get_citizen_activity(citizen_id: str = ""):
+    return {
+        "status": "success",
+        "citizen_id": citizen_id,
+        "activities": manhole_mgr.get_citizen_activity(citizen_id),
+    }
+
+
+@app.post("/api/admin/manholes/{mh_id}/reject")
+def admin_reject_manhole(mh_id: str, req: RejectIncidentRequest):
+    status_code, payload = manhole_mgr.reject_blockage(mh_id, reason=req.reason)
+    if status_code != 200:
+        return JSONResponse(status_code=status_code, content=payload)
+    payload["affected_roads"] = _sync_choked_manholes_and_recalibrate()
+    return payload
 
 
 class CitizenSessionRequest(BaseModel):
@@ -670,6 +838,7 @@ class ManholeUpdateRequest(BaseModel):
     lat: Optional[float] = None
     lon: Optional[float] = None
     sparse: bool = False
+    engine_mode: str = "legacy"
     street: Optional[str] = None
     elevation_msl: Optional[float] = None
     status: Optional[str] = None
@@ -710,6 +879,7 @@ class MarkingUpdateRequest(BaseModel):
     lat: Optional[float] = None
     lon: Optional[float] = None
     sparse: bool = False
+    engine_mode: str = "legacy"
     category: Optional[str] = None
     status: Optional[str] = None
     notes: Optional[str] = None
@@ -725,9 +895,54 @@ def serve_admin_dashboard():
     return FileResponse("static/admin.html", media_type="text/html")
 
 
+@app.get("/rewards")
+@app.get("/coupons")
+def serve_rewards_storefront():
+    return FileResponse("static/rewards.html", media_type="text/html")
+
+
+@app.get("/research")
+@app.get("/science")
+def serve_research_portal():
+    return FileResponse("static/research.html", media_type="text/html")
+
+
+@app.get("/api/research/area-brief")
+async def get_research_area_brief(
+    lat: float = 13.0418,
+    lon: float = 80.2341,
+    radius_m: float = 2000.0,
+    rain_intensity: float = 25.0,
+    duration_min: float = 60.0,
+    drain_factor: float = 0.5,
+):
+    return await build_area_research_brief(
+        lat=lat,
+        lon=lon,
+        radius_m=radius_m,
+        rain_intensity=rain_intensity,
+        duration_min=duration_min,
+        drain_factor=drain_factor,
+        hydraulics_index=hydraulics_index,
+        road_spatial_index=road_spatial_index,
+        spatial_index=spatial_index,
+        manhole_mgr=manhole_mgr,
+        nowcast_orchestrator=nowcast_orchestrator,
+    )
+
+
 @app.get("/api/wards")
 def get_wards():
-    return {"wards": admin_gis_store.list_wards()}
+    return Response(
+        content=gcc_wards_index.geojson_bytes,
+        media_type="application/json",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@app.get("/api/wards/summary")
+def get_wards_summary():
+    return gcc_wards_index.compute_summary(router._road_depths, manhole_mgr)
 
 
 @app.get("/api/markings")
@@ -937,7 +1152,28 @@ def admin_import_geojson(req: GeoJsonImportRequest):
     return {"status": "success", **summary}
 
 
-# Mount Frontend static directory
+# PWA Manifest & Service Worker routes (serve under both /static/* and /* with root scope header)
+@app.get("/static/manifest.json")
+@app.get("/manifest.json")
+def serve_pwa_manifest():
+    return FileResponse("static/manifest.json", media_type="application/manifest+json")
+
+
+@app.get("/static/sw.js")
+@app.get("/sw.js")
+def serve_pwa_service_worker():
+    return FileResponse(
+        "static/sw.js",
+        media_type="application/javascript",
+        headers={
+            "Service-Worker-Allowed": "/",
+            "Cache-Control": "no-cache, must-revalidate",
+        },
+    )
+
+
+# Mount Frontend static directory under /static (for PWA assets) and /
+app.mount("/static", StaticFiles(directory="static"), name="static_prefix")
 app.mount("/", StaticFiles(directory="static", html=True), name="static")
 
 if __name__ == "__main__":

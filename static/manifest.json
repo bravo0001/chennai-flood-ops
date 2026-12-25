@@ -1,0 +1,26 @@
+{
+  "name": "FloodForge — Flood Nowcasting & Safe Routing",
+  "short_name": "FloodForge",
+  "description": "Zero-hardware urban flood nowcasting, 2 km drain awareness, and elevation-safe A* routing for Chennai.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F8FAFC",
+  "theme_color": "#1D4ED8",
+  "categories": ["navigation", "weather", "utilities"],
+  "icons": [
+    {
+      "src": "/static/img/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/static/img/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

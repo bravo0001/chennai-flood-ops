@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FloodForge — 2 km Civic Rewards &amp; Coupons</title>
+  <link rel="icon" type="image/png" href="/img/floodforge-logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap"
+    rel="stylesheet" />
+  <link rel="stylesheet" href="/rewards.css?v=20261224b" />
+  <link rel="stylesheet" href="/shared-nav.css?v=20261224a" />
+</head>
+
+<body>
+  <!-- Unified Branded Loading Screen -->
+  <div id="ff-boot-splash" class="ff-boot-splash" data-splash-min="450" role="status" aria-live="polite">
+    <div class="ff-boot-grid" aria-hidden="true"></div>
+    <div class="ff-boot-cloud c1" aria-hidden="true"></div>
+    <div class="ff-boot-cloud c2" aria-hidden="true"></div>
+    <svg class="ff-boot-topo" viewBox="0 0 1200 700" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M-40,510 C220,420 420,560 660,440 C900,320 1050,410 1260,310" />
+      <path d="M-40,360 C210,280 460,410 710,295 C940,185 1070,260 1260,175" />
+      <path d="M-40,615 C260,550 510,645 770,540 C990,450 1100,515 1260,435" />
+    </svg>
+    <div class="ff-boot-card">
+      <div class="ff-boot-brand-row">
+        <div class="ff-boot-emblem">
+          <span class="ff-boot-ring" aria-hidden="true"></span>
+          <span class="ff-boot-ring r2" aria-hidden="true"></span>
+          <span class="ff-boot-sweep" aria-hidden="true"></span>
+          <img src="/img/floodforge-logo.png" alt="FloodForge" class="ff-boot-logo" width="44" height="44" />
+        </div>
+        <div class="ff-boot-title-wrap">
+          <h1 class="ff-boot-title">FloodForge</h1>
+          <p class="ff-boot-sub">2 km Civic Rewards &amp; Local Store</p>
+        </div>
+      </div>
+      <div class="ff-boot-stage-box" aria-hidden="true">
+        <svg class="ff-boot-stage-svg" viewBox="0 0 320 84">
+          <defs>
+            <linearGradient id="ffUnifiedRouteGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#1D4ED8" />
+              <stop offset="55%" stop-color="#0284C7" />
+              <stop offset="100%" stop-color="#10B981" />
+            </linearGradient>
+          </defs>
+          <path d="M12,64 L308,64 M26,20 L294,20 M92,8 L92,78 M214,8 L214,78" stroke="rgba(148,163,184,0.35)" stroke-width="1" />
+          <ellipse class="ff-flood-zone" cx="152" cy="47" rx="38" ry="15" />
+          <path class="ff-blocked-line" d="M 26,64 L 152,47 L 294,40" />
+          <path class="ff-safe-route" d="M 26,64 C 68,64 88,18 152,18 C 216,18 238,54 294,40" />
+          <circle cx="26" cy="64" r="5" fill="#1D4ED8" stroke="#FFF" stroke-width="1.8" />
+          <circle class="ff-route-beacon" cx="0" cy="0" r="4.5" />
+          <circle class="ff-hosp-pin" cx="294" cy="40" r="9.5" />
+          <text class="ff-hosp-text" x="294" y="43.5">✓</text>
+        </svg>
+        <div class="ff-stage-caption">
+          <span class="warn">50m Verified Report</span>
+          <span class="ok">✓ 2 km Local Coupon Unlock</span>
+        </div>
+      </div>
+      <div class="ff-boot-steps" id="ff-boot-steps">
+        <div class="ff-boot-step is-active" data-step="1">1. Citizen ID</div>
+        <div class="ff-boot-step" data-step="2">2. 2 km Partners</div>
+        <div class="ff-boot-step" data-step="3">3. Voucher Wallet</div>
+      </div>
+      <div class="ff-boot-track"><div id="ff-boot-bar" class="ff-boot-bar"></div></div>
+      <div class="ff-boot-meta">
+        <span id="ff-boot-stage">Loading 2 km partner store...</span>
+        <span id="ff-boot-pct" class="ff-boot-pct">24%</span>
+      </div>
+    </div>
+  </div>
+  <script src="/js/bootSplash.js?v=20261224a"></script>
+  <script>window.FloodForgeBootSplash.setProgress(48, 'Fetching nearby merchant offers...');</script>
+
+  <!-- Unified Fixed-Position Top Navigation Bar -->
+  <header class="ff-unified-header ff-sticky-nav">
+    <div class="ff-nav-left">
+      <a href="/" class="ff-brand-link" title="Back to FloodForge Live Map">
+        <img src="/img/floodforge-logo.png" alt="FloodForge" class="brand-logo" width="36" height="36" />
+        <div class="ff-brand-copy">
+          <strong>FloodForge</strong>
+          <span>2 km Rewards Store</span>
+        </div>
+      </a>
+    </div>
+
+    <nav class="ff-nav-center" aria-label="Portal Switcher">
+      <div class="portal-switch" role="navigation" aria-label="Portal Switcher">
+        <a href="/" class="portal-pill portal-link">Citizen Map</a>
+        <span class="portal-pill portal-active">Rewards</span>
+        <a href="/research" class="portal-pill portal-link">Research</a>
+        <a href="/admin" class="portal-pill portal-link">Municipal Admin</a>
+      </div>
+    </nav>
+
+    <div class="ff-nav-right rw-header-actions">
+      <button type="button" id="rw-auth-pill" class="rw-wallet-pill">
+        <span class="rw-coin-dot"></span>
+        <span id="rw-auth-label">Sign In to Claim</span>
+      </button>
+      <button type="button" id="rw-logout-btn" class="rw-ghost-btn" hidden>Sign Out</button>
+      <button type="button" id="rw-theme-btn" class="rw-icon-btn" title="Toggle Dark/Light Theme" aria-label="Toggle Theme">◐</button>
+    </div>
+  </header>
+
+  <main class="rw-main">
+    <!-- Visual Hero Showcase Banner (Graphics-First, Minimal Text) -->
+    <section class="rw-hero">
+      <div class="rw-hero-copy">
+        <div class="rw-zone-chip">
+          <span class="rw-pulse"></span>
+          <span id="rw-zone-label">T. Nagar · 2 km Zone</span>
+        </div>
+        <h1>Civic Rewards &amp; Local Deals</h1>
+        <p class="rw-hero-tag">Verify drains. Earn credits. Redeem nearby.</p>
+
+        <div class="rw-hero-stats">
+          <div class="rw-stat-card primary">
+            <svg class="rw-coin-svg" viewBox="0 0 36 36" aria-hidden="true">
+              <circle cx="18" cy="18" r="16" fill="#F59E0B" />
+              <circle cx="18" cy="18" r="12" fill="#FBBF24" stroke="#FEF3C7" stroke-width="1.5" />
+              <text x="18" y="22.5" text-anchor="middle" font-size="13" font-weight="800" fill="#78350F" font-family="Inter,sans-serif">₹</text>
+            </svg>
+            <div>
+              <strong id="rw-avail-credits" class="mono">0</strong>
+              <span>Credits Ready</span>
+            </div>
+          </div>
+          <div class="rw-stat-card">
+            <div>
+              <strong id="rw-pending-credits" class="mono">0</strong>
+              <span>Pending</span>
+            </div>
+          </div>
+          <div class="rw-stat-card">
+            <div>
+              <strong id="rw-active-coupons" class="mono">0</strong>
+              <span>My Coupons</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Custom Storefront SVG Illustration -->
+      <div class="rw-hero-art" aria-hidden="true">
+        <svg viewBox="0 0 320 200" class="rw-hero-svg">
+          <defs>
+            <linearGradient id="rwSky" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#DBEAFE" />
+              <stop offset="100%" stop-color="#D1FAE5" />
+            </linearGradient>
+            <linearGradient id="rwAwning" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#1D4ED8" />
+              <stop offset="100%" stop-color="#0284C7" />
+            </linearGradient>
+          </defs>
+          <rect x="14" y="14" width="292" height="172" rx="22" fill="url(#rwSky)" />
+          <circle cx="268" cy="52" r="24" fill="#FEF3C7" opacity=".85" />
+          <!-- Storefront Building -->
+          <rect x="66" y="64" width="188" height="106" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" />
+          <path d="M58,68 C58,52 72,44 86,44 L234,44 C248,44 262,52 262,68 L256,84 L64,84 Z" fill="url(#rwAwning)" />
+          <path d="M84,44 L80,84 M118,44 L116,84 M152,44 L152,84 M186,44 L188,84 M220,44 L224,84" stroke="rgba(255,255,255,0.45)" stroke-width="6" />
+          <!-- Store Windows & Door -->
+          <rect x="84" y="100" width="66" height="44" rx="8" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.5" />
+          <rect x="166" y="100" width="68" height="70" rx="8" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.5" />
+          <circle cx="222" cy="136" r="3" fill="#047857" />
+          <!-- Coffee + Cross + Bag inside window -->
+          <circle cx="117" cy="122" r="14" fill="#FFFFFF" />
+          <path d="M111,122 L123,122 M117,116 L117,128" stroke="#1D4ED8" stroke-width="3" stroke-linecap="round" />
+          <!-- Floating Coupon Ticket & Coins -->
+          <g transform="translate(26, 98) rotate(-8)">
+            <rect x="0" y="0" width="66" height="40" rx="8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="2" />
+            <text x="33" y="25" text-anchor="middle" fill="#FFFFFF" font-size="13" font-weight="800" font-family="Inter,sans-serif">20% OFF</text>
+          </g>
+          <g transform="translate(232, 114) rotate(7)">
+            <rect x="0" y="0" width="64" height="38" rx="8" fill="#047857" stroke="#FFFFFF" stroke-width="2" />
+            <text x="32" y="24" text-anchor="middle" fill="#FFFFFF" font-size="12" font-weight="800" font-family="Inter,sans-serif">₹50 OFF</text>
+          </g>
+          <circle cx="66" cy="40" r="13" fill="#F59E0B" stroke="#FFFFFF" stroke-width="2" />
+          <text x="66" y="45" text-anchor="middle" fill="#FFFFFF" font-size="12" font-weight="800" font-family="Inter,sans-serif">+50</text>
+          <circle cx="268" cy="96" r="11" fill="#FBBF24" stroke="#FFFFFF" stroke-width="2" />
+        </svg>
+      </div>
+    </section>
+
+    <!-- View Tabs & Category Filter Toolbar -->
+    <section class="rw-toolbar">
+      <div class="rw-tabs" role="tablist">
+        <button type="button" id="rw-tab-store" class="rw-tab active" role="tab" aria-selected="true">
+          🛍️ Nearby Deals <span id="rw-count-deals" class="rw-tab-badge">0</span>
+        </button>
+        <button type="button" id="rw-tab-coupons" class="rw-tab" role="tab" aria-selected="false">
+          🎟️ My Coupons <span id="rw-count-coupons" class="rw-tab-badge">0</span>
+        </button>
+      </div>
+
+      <div id="rw-cat-filters" class="rw-cats" role="group" aria-label="Filter deals by category">
+        <button type="button" class="rw-cat active" data-cat="ALL">All</button>
+        <button type="button" class="rw-cat" data-cat="Food &amp; Cafe">☕ Cafe</button>
+        <button type="button" class="rw-cat" data-cat="Pharmacy">💊 Pharmacy</button>
+        <button type="button" class="rw-cat" data-cat="Grocery">🛒 Grocery</button>
+        <button type="button" class="rw-cat" data-cat="Rain Gear">☔ Rain Gear</button>
+      </div>
+    </section>
+
+    <!-- Tab 1: Visual E-Commerce Storefront Grid -->
+    <section id="rw-panel-store" class="rw-panel">
+      <div id="rw-deals-grid" class="rw-deals-grid"></div>
+    </section>
+
+    <!-- Tab 2: Perforated Coupon Tickets & Compact Credit Ledger -->
+    <section id="rw-panel-coupons" class="rw-panel" hidden>
+      <div id="rw-tickets-grid" class="rw-tickets-grid"></div>
+      <div class="rw-ledger-card">
+        <div class="rw-ledger-head">
+          <strong>Credit History</strong>
+          <span class="rw-muted">Verified Drain Reports</span>
+        </div>
+        <ul id="rw-ledger-list" class="rw-ledger-list"></ul>
+      </div>
+    </section>
+  </main>
+
+  <!-- Verified Citizen Sign-In Modal -->
+  <div id="rw-auth-backdrop" class="rw-backdrop" hidden>
+    <section class="rw-modal" role="dialog" aria-modal="true" aria-labelledby="rw-auth-title">
+      <div class="rw-modal-head">
+        <div>
+          <span class="rw-kicker">VERIFIED CITIZEN</span>
+          <h2 id="rw-auth-title">Sign In to Claim</h2>
+        </div>
+        <button type="button" id="rw-close-auth" class="rw-icon-btn" aria-label="Close">✕</button>
+      </div>
+      <button type="button" id="rw-demo-login" class="rw-btn-primary">⚡ 1-Tap Demo Login (Arjun K. • 100 Credits)</button>
+      <div class="rw-divider"><span>or OTP sign in</span></div>
+      <div class="rw-fields">
+        <input type="text" id="rw-auth-name" placeholder="Full Name" />
+        <input type="tel" id="rw-auth-mobile" placeholder="Mobile (+91 98401 XXXXX)" />
+        <input type="text" id="rw-auth-otp" maxlength="4" value="2026" placeholder="4-digit OTP" />
+        <button type="button" id="rw-otp-login" class="rw-btn-outline">Verify &amp; Continue</button>
+      </div>
+    </section>
+  </div>
+
+  <div id="rw-toast" class="rw-toast" role="status" aria-live="polite" hidden></div>
+  <script src="/rewards.js?v=20261222a"></script>
+</body>
+
+</html>

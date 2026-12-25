@@ -1,0 +1,453 @@
+/* Shared 54px Top Navigation Bar & Branded Loading Splash across all FloodForge Portals */
+
+.ff-unified-header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  min-height: calc(54px + env(safe-area-inset-top, 0px));
+  z-index: 2020;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: env(safe-area-inset-top, 0px) 18px 0;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid #E2E8F0;
+  color: #0F172A;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.ff-unified-header.ff-sticky-nav {
+  position: sticky;
+}
+
+html[data-theme="dark"] .ff-unified-header {
+  background: rgba(24, 24, 27, 0.94);
+  border-bottom-color: #27272A;
+  color: #F4F4F5;
+}
+
+html[data-theme="dark"].ff-research-page .ff-unified-header,
+body.ff-research-body .ff-unified-header {
+  background: rgba(11, 11, 15, 0.96);
+  border-bottom-color: #22222A;
+}
+
+html[data-theme="light"].ff-research-page .ff-unified-header {
+  background: rgba(255, 255, 255, 0.96);
+  border-bottom-color: #DCE3EC;
+  color: #0F172A;
+}
+
+.ff-nav-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-self: start;
+  min-width: 0;
+}
+
+.ff-brand-link,
+.ff-unified-header .brand-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: inherit;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+}
+
+.ff-unified-header .brand-logo {
+  display: block;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  object-fit: cover;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14);
+  flex-shrink: 0;
+}
+
+.ff-brand-copy strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.ff-brand-copy span {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #64748B;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+html[data-theme="dark"] .ff-brand-copy span {
+  color: #94A3B8;
+}
+
+/* Exact Centered 4-Portal Switcher anchored identically across all 4 pages */
+.ff-nav-center {
+  justify-self: center;
+  display: flex;
+  align-items: center;
+}
+
+.ff-unified-header .portal-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
+}
+
+html[data-theme="dark"] .ff-unified-header .portal-switch {
+  background: #131318;
+  border-color: #27272F;
+}
+
+.ff-unified-header .portal-pill {
+  padding: 5px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  color: #475569;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+html[data-theme="dark"] .ff-unified-header .portal-pill {
+  color: #A1A1AA;
+}
+
+.ff-unified-header .portal-link:hover {
+  color: #1D4ED8;
+  background: rgba(255, 255, 255, 0.8);
+}
+
+html[data-theme="dark"] .ff-unified-header .portal-link:hover {
+  color: #F4F4F5;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ff-unified-header .portal-active {
+  background: #1D4ED8 !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 1px 4px rgba(29, 78, 216, 0.3);
+}
+
+.ff-nav-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: end;
+  flex-shrink: 0;
+}
+
+@media (max-width: 1020px) {
+  .ff-unified-header {
+    height: auto;
+    min-height: calc(54px + env(safe-area-inset-top, 0px));
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 12px 6px;
+    grid-template-columns: auto 1fr;
+    row-gap: 6px;
+  }
+  .ff-nav-center {
+    grid-column: 1 / -1;
+    order: 3;
+    justify-self: center;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .ff-nav-center::-webkit-scrollbar { display: none; }
+}
+
+/* Single-Row Mobile / Tablet Header (<= 768px) */
+@media (max-width: 768px) {
+  .ff-unified-header {
+    height: calc(52px + env(safe-area-inset-top, 0px));
+    min-height: calc(52px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 10px 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ff-unified-header .brand-logo {
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+  }
+  .ff-unified-header .ff-brand-copy strong { font-size: 14.5px; }
+  .ff-unified-header .ff-brand-copy span,
+  .ff-unified-header .city-select,
+  .ff-unified-header .ff-nav-center,
+  .ff-unified-header .guide-btn,
+  .ff-unified-header .tour-btn,
+  .ff-unified-header .theme-btn {
+    display: none !important;
+  }
+  .ff-nav-right { gap: 6px; }
+}
+
+/* Embedded Sub-View Mode inside Single-Screen App Shell */
+html.ff-embedded #ff-boot-splash,
+html.ff-embedded .ff-unified-header {
+  display: none !important;
+}
+
+/* Branded Loading Screen (Unified Across All 4 Portals) */
+.ff-boot-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: radial-gradient(circle at 20% 18%, #E0F2FE 0%, #EFF6FF 34%, #F8FAFC 68%, #F1F5F9 100%);
+  will-change: opacity;
+  transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+html[data-theme="dark"] .ff-boot-splash {
+  background: radial-gradient(circle at 22% 18%, #0E172A 0%, #07070A 52%, #050507 100%);
+}
+
+.ff-boot-splash.ff-boot-done {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ff-boot-splash.ff-boot-done .ff-boot-card {
+  animation: ffCardZoomOut 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ff-boot-splash.ff-boot-done .ff-boot-ring,
+.ff-boot-splash.ff-boot-done .ff-boot-sweep,
+.ff-boot-splash.ff-boot-done .ff-boot-stage-svg,
+.ff-boot-splash.ff-boot-done .ff-boot-bar::after,
+.ff-boot-splash.ff-boot-done .ff-boot-cloud,
+.ff-boot-splash.ff-boot-done .ff-boot-logo {
+  animation-play-state: paused;
+}
+
+.ff-boot-splash[hidden] {
+  display: none !important;
+}
+
+.ff-boot-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.09) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.09) 1px, transparent 1px);
+  background-size: 40px 40px;
+  pointer-events: none;
+}
+
+html[data-theme="dark"] .ff-boot-grid {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+}
+
+.ff-boot-topo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0.75;
+}
+
+.ff-boot-topo path {
+  fill: none;
+  stroke: rgba(29, 78, 216, 0.12);
+  stroke-width: 1.4;
+  stroke-dasharray: 1200;
+  stroke-dashoffset: 1200;
+  animation: ffTopoDraw 2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ff-boot-topo path:nth-child(2) { stroke: rgba(2, 132, 199, 0.12); animation-delay: 0.1s; }
+.ff-boot-topo path:nth-child(3) { stroke: rgba(16, 185, 129, 0.12); animation-delay: 0.2s; }
+
+.ff-boot-cloud {
+  position: absolute;
+  border-radius: 999px;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.75), rgba(226, 232, 240, 0.2) 65%, transparent 100%);
+  pointer-events: none;
+  will-change: transform;
+  animation: ffCloudDrift 14s ease-in-out infinite alternate;
+}
+
+html[data-theme="dark"] .ff-boot-cloud {
+  background: radial-gradient(closest-side, rgba(59, 130, 246, 0.08), transparent 100%);
+}
+
+.ff-boot-cloud.c1 { width: 300px; height: 110px; top: 11%; left: 7%; }
+.ff-boot-cloud.c2 { width: 340px; height: 120px; bottom: 13%; right: 6%; animation-duration: 18s; animation-direction: alternate-reverse; }
+
+.ff-boot-card {
+  position: relative;
+  width: min(440px, 91vw);
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 22px;
+  padding: 24px 26px 20px;
+  box-shadow: 0 22px 54px rgba(15, 23, 42, 0.10), 0 2px 10px rgba(29, 78, 216, 0.06);
+  text-align: center;
+  transform-origin: center center;
+  will-change: transform, opacity;
+  animation: ffCardIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+html[data-theme="dark"] .ff-boot-card {
+  background: #0B0B0F;
+  border-color: #22222A;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(59, 130, 246, 0.12);
+}
+
+.ff-boot-brand-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.ff-boot-emblem {
+  position: relative;
+  width: 60px;
+  height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ff-boot-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(29, 78, 216, 0.28);
+  animation: ffPulseRing 2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.ff-boot-ring.r2 { animation-delay: 1s; border-color: rgba(2, 132, 199, 0.24); }
+
+.ff-boot-sweep {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, rgba(29, 78, 216, 0.22) 0deg, rgba(2, 132, 199, 0) 75deg, transparent 360deg);
+  animation: ffSpin 2.4s linear infinite;
+}
+
+.ff-boot-logo {
+  position: relative;
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  object-fit: cover;
+  box-shadow: 0 5px 14px rgba(29, 78, 216, 0.24), 0 0 0 2.5px #FFF;
+  animation: ffLogoZoom 1.8s ease-in-out infinite;
+}
+
+.ff-boot-title-wrap { text-align: left; }
+.ff-boot-title { margin: 0; font-size: 20px; font-weight: 800; color: #0F172A; letter-spacing: -0.025em; line-height: 1.1; }
+.ff-boot-sub { margin: 3px 0 0; font-size: 12px; color: #64748B; font-weight: 500; }
+
+html[data-theme="dark"] .ff-boot-title { color: #F4F4F5; }
+html[data-theme="dark"] .ff-boot-sub { color: #8E8E9A; }
+
+.ff-boot-stage-box {
+  position: relative;
+  margin: 0 auto 14px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #F8FAFC 0%, #F1F5F9 100%);
+  border: 1px solid #E2E8F0;
+  padding: 10px 12px 8px;
+  overflow: hidden;
+}
+
+html[data-theme="dark"] .ff-boot-stage-box {
+  background: #131318;
+  border-color: #22222A;
+}
+
+.ff-boot-stage-svg {
+  display: block;
+  width: 100%;
+  height: 84px;
+  overflow: visible;
+  transform-origin: center center;
+  animation: ffStageZoom 2.8s ease-in-out infinite;
+}
+
+.ff-flood-zone { fill: rgba(239, 68, 68, 0.18); stroke: rgba(239, 68, 68, 0.45); stroke-width: 1.2; transform-origin: 152px 47px; animation: ffFloodPulse 1.9s ease-in-out infinite; }
+.ff-blocked-line { fill: none; stroke: #EF4444; stroke-width: 2.2; stroke-dasharray: 4 4; opacity: 0.7; }
+.ff-safe-route { fill: none; stroke: url(#ffUnifiedRouteGrad); stroke-width: 3.4; stroke-linecap: round; stroke-dasharray: 320; stroke-dashoffset: 320; animation: ffDrawRoute 1.4s cubic-bezier(0.22, 1, 0.36, 1) 0.1s forwards; }
+.ff-route-beacon { fill: #1D4ED8; stroke: #FFF; stroke-width: 2; offset-path: path('M 26,64 C 68,64 88,18 152,18 C 216,18 238,54 294,40'); offset-distance: 0%; animation: ffGlide 1.6s cubic-bezier(0.4, 0, 0.2, 1) 0.2s infinite; }
+.ff-hosp-pin { fill: #047857; stroke: #FFF; stroke-width: 1.8; }
+.ff-hosp-text { font-family: 'Inter', sans-serif; font-size: 9px; font-weight: 800; fill: #FFF; text-anchor: middle; }
+.ff-stage-caption { display: flex; justify-content: space-between; font-size: 10px; font-weight: 600; color: #64748B; margin-top: 4px; }
+.ff-stage-caption .ok { color: #10B981; }
+.ff-stage-caption .warn { color: #EF4444; }
+
+.ff-boot-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; }
+.ff-boot-step { padding: 5px 6px; border-radius: 8px; background: #F8FAFC; border: 1px solid #E2E8F0; font-size: 10px; font-weight: 600; color: #64748B; transition: all 0.2s ease; }
+.ff-boot-step.is-active { background: #EFF6FF; border-color: #93C5FD; color: #1D4ED8; }
+.ff-boot-step.is-done { background: #ECFDF5; border-color: #A7F3D0; color: #047857; }
+
+html[data-theme="dark"] .ff-boot-step { background: #131318; border-color: #22222A; color: #8E8E9A; }
+html[data-theme="dark"] .ff-boot-step.is-active { background: rgba(59, 130, 246, 0.16); border-color: rgba(59, 130, 246, 0.45); color: #60A5FA; }
+html[data-theme="dark"] .ff-boot-step.is-done { background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.4); color: #34D399; }
+
+.ff-boot-track { position: relative; width: 100%; height: 6px; background: #E2E8F0; border-radius: 999px; overflow: hidden; }
+html[data-theme="dark"] .ff-boot-track { background: #1C1C22; }
+.ff-boot-bar { position: relative; height: 100%; width: 22%; background: linear-gradient(90deg, #1D4ED8, #0284C7, #10B981); border-radius: 999px; transition: width 0.26s cubic-bezier(0.22, 1, 0.36, 1); overflow: hidden; }
+.ff-boot-bar::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.5), transparent); transform: translateX(-100%); animation: ffShimmer 1.2s ease-in-out infinite; }
+.ff-boot-meta { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; font-size: 11px; color: #475569; gap: 10px; }
+html[data-theme="dark"] .ff-boot-meta { color: #8E8E9A; }
+.ff-boot-pct { font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #3B82F6; font-variant-numeric: tabular-nums; }
+
+@keyframes ffCardIn { 0% { opacity: 0; transform: scale(0.90); } 65% { opacity: 1; transform: scale(1.015); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes ffCardZoomOut { 0% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1.55); } }
+@keyframes ffLogoZoom { 0%, 100% { transform: scale(0.94); } 50% { transform: scale(1.07); } }
+@keyframes ffStageZoom { 0%, 100% { transform: scale(0.97); } 50% { transform: scale(1.05); } }
+@keyframes ffPulseRing { 0% { transform: scale(0.64); opacity: 0.85; } 100% { transform: scale(1.26); opacity: 0; } }
+@keyframes ffSpin { to { transform: rotate(360deg); } }
+@keyframes ffShimmer { to { transform: translateX(120%); } }
+@keyframes ffTopoDraw { to { stroke-dashoffset: 0; } }
+@keyframes ffCloudDrift { from { transform: translate3d(-14px, 0, 0); } to { transform: translate3d(20px, -8px, 0); } }
+@keyframes ffFloodPulse { 0%, 100% { transform: scale(1); opacity: 0.78; } 50% { transform: scale(1.1); opacity: 1; } }
+@keyframes ffDrawRoute { to { stroke-dashoffset: 0; } }
+@keyframes ffGlide { 0% { offset-distance: 0%; opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { offset-distance: 100%; opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ff-boot-ring, .ff-boot-sweep, .ff-boot-bar::after, .ff-boot-topo path, .ff-boot-logo,
+  .ff-boot-stage-svg, .ff-boot-cloud, .ff-flood-zone, .ff-safe-route, .ff-route-beacon, .ff-boot-card {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
+  }
+}

@@ -1,8 +1,8 @@
 // FloodForge Municipal Command Center — Operational Nowcasting & Dispatch UI
 
 const BASEMAPS = {
-  roadmap: L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', { maxZoom: 20, attribution: '&copy; Google Maps' }),
-  hybrid: L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { maxZoom: 20, attribution: '&copy; Google Maps Satellite' }),
+  roadmap: L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', { maxZoom: 20, updateWhenIdle: true, keepBuffer: 2, attribution: '&copy; Google Maps' }),
+  hybrid: L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { maxZoom: 20, updateWhenIdle: true, keepBuffer: 2, attribution: '&copy; Google Maps Satellite' }),
 };
 
 let activeBasemapKey = 'roadmap';
@@ -38,7 +38,7 @@ const AdminRelocateControl = L.Control.extend({
               map.flyTo([latitude, longitude], 14, { duration: 0.6 });
             }
           },
-          () => {},
+          () => { },
           { enableHighAccuracy: false, timeout: 3500, maximumAge: 60000 }
         );
       }
@@ -50,22 +50,16 @@ new AdminRelocateControl().addTo(map);
 L.control.zoom({ position: 'bottomright' }).addTo(map);
 
 // Operational Layer Groups (all vectors share map's single Canvas renderer)
+const wardLayerGroup = L.layerGroup().addTo(map);
 const roadLayerGroup = L.layerGroup().addTo(map);
 const manholeLayerGroup = L.layerGroup().addTo(map);
 const cloudLayer = window.FloodForgeCloudLayer ? new window.FloodForgeCloudLayer() : null;
 const nowcastLayerGroup = cloudLayer ? L.layerGroup([cloudLayer]).addTo(map) : L.layerGroup().addTo(map);
 const nowcastTracksGroup = L.layerGroup().addTo(map);
 const dispatchLayerGroup = L.featureGroup().addTo(map);
-const hospitalLayerGroup = L.markerClusterGroup({
-  maxClusterRadius: 72,
-  disableClusteringAtZoom: 16,
-  spiderfyOnMaxZoom: true,
-  iconCreateFunction: c => L.divIcon({
-    html: `<div><span>${c.getChildCount()}</span></div>`,
-    className: 'marker-cluster hospital-cluster',
-    iconSize: L.point(34, 34),
-  }),
-}).addTo(map);
+const hospitalLayerGroup = L.layerGroup().addTo(map);
+let allHospitalsGeo = null;
+let hospitalsLastZoomTier = null;
 
 // Application State
 let adminOverview = { manholes: {} };
@@ -76,6 +70,9 @@ let hoveredRoadLayer = null;
 let floodedHotspots = [];
 let latestNowcast = null;
 let simParams = { rainIntensity: 25, durationMin: 60, drainFactor: 0.5 };
+let simWardId = null;
+let simBackendAbort = null;
+const wardGeoFeaturesById = new Map();
 let simTimer = null;
 let mhAbort = null;
 let mhTimer = null;
@@ -171,7 +168,65 @@ function switchAdminTab(tabName) {
   if (tabName === 'sim') {
     scheduleCouplingChartDraw();
   }
+  if (window.innerWidth <= 768 && ['sim', 'alerts', 'dispatch', 'layers'].includes(tabName)) {
+    setAdminMobileSheet(tabName);
+  }
 }
+
+let admMobileSheet = 'collapsed';
+function setAdminMobileSheet(next) {
+  const valid = ['collapsed', 'sim', 'alerts', 'dispatch', 'layers', 'forecast', 'inspector'];
+  const target = valid.includes(next) ? next : 'collapsed';
+  admMobileSheet = target;
+  document.body.dataset.admSheet = target;
+
+  const titles = {
+    sim: '🌧️ Rain & Silt Simulation',
+    alerts: '🚨 Critical Alerts & Triage',
+    dispatch: '🚑 A* Emergency Dispatch',
+    layers: '🗂️ Command Map Layers',
+  };
+  const ttl = document.getElementById('adm-mobile-sheet-title');
+  if (ttl && titles[target]) ttl.textContent = titles[target];
+
+  if (['sim', 'alerts', 'dispatch', 'layers'].includes(target)) {
+    document.querySelectorAll('.tab-btn').forEach(b => {
+      const active = b.dataset.tab === target;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', String(active));
+    });
+    document.querySelectorAll('.tab-panel').forEach(p => {
+      const active = p.id === `panel-${target}`;
+      p.hidden = !active;
+      p.classList.toggle('active', active);
+    });
+    if (target === 'sim') scheduleCouplingChartDraw();
+  }
+
+  document.querySelectorAll('#adm-mobile-dock-bar .adm-mob-tab').forEach(btn => {
+    const isAct = btn.dataset.admSheet === target;
+    btn.classList.toggle('is-active', isAct);
+    btn.setAttribute('aria-pressed', String(isAct));
+  });
+}
+
+(function bindAdminMobileShell() {
+  setAdminMobileSheet('collapsed');
+  document.getElementById('btn-adm-mobile-close-sheet')?.addEventListener('click', () => setAdminMobileSheet('collapsed'));
+  document.getElementById('btn-adm-sheet-grab')?.addEventListener('click', () => setAdminMobileSheet('collapsed'));
+  document.getElementById('btn-adm-mobile-close-forecast')?.addEventListener('click', () => setAdminMobileSheet('collapsed'));
+  document.getElementById('btn-adm-mobile-close-insp')?.addEventListener('click', () => setAdminMobileSheet('collapsed'));
+  document.getElementById('btn-adm-mob-quick-sim')?.addEventListener('click', () => setAdminMobileSheet('sim'));
+  document.getElementById('btn-adm-mobile-layers')?.addEventListener('click', () => {
+    setAdminMobileSheet(admMobileSheet === 'layers' ? 'sim' : 'layers');
+  });
+  document.querySelectorAll('#adm-mobile-dock-bar .adm-mob-tab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const t = btn.dataset.admSheet;
+      setAdminMobileSheet(admMobileSheet === t ? 'collapsed' : t);
+    });
+  });
+})();
 
 document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => switchAdminTab(b.dataset.tab)));
 document.querySelectorAll('[data-kpi-tab]').forEach(c => c.addEventListener('click', () => switchAdminTab(c.dataset.kpiTab)));
@@ -200,7 +255,7 @@ document.getElementById('btn-next-alert').addEventListener('click', () => {
       elevation_msl: pick.item.elevation_msl,
       pipe_dia_mm: 350,
       depth_cm: pick.item.depth_cm,
-    });
+    }, true);
     showToast(`Critical Flooded Road: ${pick.item.name} (${pick.item.depth_cm} cm)`);
   }
 });
@@ -218,14 +273,85 @@ function hasNearbyBlockedManhole(coords) {
   return false;
 }
 
+function styleForAdminDepth(depthCM, zoomedIn = map.getZoom() >= 14) {
+  if (depthCM > 7.0) return { color: '#DC2626', weight: zoomedIn ? 3.2 : 2.3, opacity: zoomedIn ? 0.94 : 0.88 };
+  if (depthCM >= 1.5) return { color: '#D97706', weight: zoomedIn ? 2.4 : 1.7, opacity: zoomedIn ? 0.84 : 0.75 };
+  if (!zoomedIn) return { color: '#10B981', weight: 3.5, opacity: 0.012 };
+  return { color: '#10B981', weight: 1.4, opacity: 0.34 };
+}
+
+function updateAdminRoadZoomLod() {
+  if (!roadSubLayers.length) return;
+  const zoomedIn = map.getZoom() >= 14;
+  for (let i = 0; i < roadSubLayers.length; i++) {
+    const { feat, layer } = roadSubLayers[i];
+    if (layer === hoveredRoadLayer) continue;
+    const d = feat.properties?._liveDepth ?? 0;
+    layer.setStyle(styleForAdminDepth(d, zoomedIn));
+  }
+}
+
+function pointInRing(lon, lat, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0], yi = ring[i][1];
+    const xj = ring[j][0], yj = ring[j][1];
+    if ((yi > lat) !== (yj > lat)) {
+      const denom = (yj - yi) || 1e-12;
+      const xHit = ((xj - xi) * (lat - yi)) / denom + xi;
+      if (lon < xHit) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function pointInPolygonRings(lon, lat, rings) {
+  if (!rings || !rings.length || !pointInRing(lon, lat, rings[0])) return false;
+  for (let h = 1; h < rings.length; h++) {
+    if (pointInRing(lon, lat, rings[h])) return false;
+  }
+  return true;
+}
+
+function isPointInWardEntry(lon, lat, entry) {
+  if (!entry || !entry.bbox) return false;
+  const [minLon, minLat, maxLon, maxLat] = entry.bbox;
+  if (lon < minLon || lon > maxLon || lat < minLat || lat > maxLat) return false;
+  const geom = entry.geometry;
+  if (!geom) return true;
+  if (geom.type === 'Polygon') return pointInPolygonRings(lon, lat, geom.coordinates);
+  if (geom.type === 'MultiPolygon') {
+    for (let p = 0; p < geom.coordinates.length; p++) {
+      if (pointInPolygonRings(lon, lat, geom.coordinates[p])) return true;
+    }
+  }
+  return false;
+}
+
+function isRoadInSelectedWard(feat) {
+  if (!simWardId) return true;
+  const p = feat.properties || {};
+  if (p.ward_id !== undefined && p.ward_id !== null) {
+    return parseInt(p.ward_id, 10) === simWardId;
+  }
+  const entry = wardGeoFeaturesById.get(simWardId);
+  if (!entry) return true;
+  const coords = feat.geometry?.coordinates;
+  if (!coords || !coords.length) return false;
+  const mid = coords[Math.floor(coords.length / 2)];
+  return isPointInWardEntry(mid[0], mid[1], entry);
+}
+
 function computeRoadStyle(feat) {
   const p = feat.properties || {};
   const { rainIntensity, durationMin, drainFactor } = simParams;
+  const inWard = isRoadInSelectedWard(feat);
+  const effectiveRain = inWard ? rainIntensity : 0.0;
   const elev = Math.max(1.0, parseFloat(p.elevation_msl || 4.0));
   const runoffCoeff = parseFloat(p.runoff_coeff || 0.75);
 
   const roadArea = 1200.0;
-  const runoffRateLps = (rainIntensity / 3600.0) * roadArea * runoffCoeff;
+  const runoffRateLps = (effectiveRain / 3600.0) * roadArea * runoffCoeff;
   const dia = parseInt(p.pipe_dia_mm || 350, 10);
   const baseIntake = dia >= 1200 ? 32.0 : (dia >= 900 ? 20.0 : (dia >= 600 ? 12.0 : 6.0));
   const localDrain = hasNearbyBlockedManhole(feat.geometry?.coordinates) ? Math.min(drainFactor, 0.15) : drainFactor;
@@ -240,11 +366,69 @@ function computeRoadStyle(feat) {
   p._liveDepth = depthCM;
   p._effectiveLps = Math.round(drainRateLps * 10) / 10;
 
-  const zoomedIn = map.getZoom() >= 14;
-  if (depthCM > 7.0) return { color: '#DC2626', weight: zoomedIn ? 3.2 : 2.3, opacity: zoomedIn ? 0.94 : 0.88 };
-  if (depthCM >= 1.5) return { color: '#D97706', weight: zoomedIn ? 2.4 : 1.7, opacity: zoomedIn ? 0.84 : 0.75 };
-  if (!zoomedIn) return { color: '#10B981', weight: 3.5, opacity: 0.015 };
-  return { color: '#10B981', weight: 1.4, opacity: 0.34 };
+  return styleForAdminDepth(depthCM, map.getZoom() >= 14);
+}
+
+function refreshAdminFloodCounters() {
+  if (!roadSubLayers.length) return;
+  let floodedCount = 0;
+  const hotspots = [];
+  for (let i = 0; i < roadSubLayers.length; i++) {
+    const { feat } = roadSubLayers[i];
+    const d = feat.properties._liveDepth || 0;
+    if (d > 7.0) {
+      floodedCount += 1;
+      if (hotspots.length < 30) {
+        const coords = feat.geometry?.coordinates || [];
+        const mid = coords[Math.floor(coords.length / 2)];
+        if (mid) {
+          hotspots.push({
+            name: feat.properties.name || 'Urban Corridor',
+            depth_cm: d,
+            elevation_msl: feat.properties.elevation_msl || 4.0,
+            lat: mid[1],
+            lon: mid[0],
+          });
+        }
+      }
+    }
+  }
+  hotspots.sort((a, b) => b.depth_cm - a.depth_cm);
+  floodedHotspots = hotspots;
+  document.getElementById('kpi-flooded').textContent = floodedCount.toLocaleString();
+  document.getElementById('hdr-adm-flooded').textContent = `${floodedCount.toLocaleString()} High-Risk`;
+  const mobSub = document.getElementById('adm-mob-sum-sub');
+  if (mobSub) {
+    mobSub.textContent = `${floodedCount.toLocaleString()} flooded · ${(blockedManholes || []).length} blocked inlets`;
+  }
+  renderFloodedStreetsList();
+}
+
+let lastAdminSimKey = '';
+async function syncBackendAdminSimulation(rainIntensity, durationMin, drainFactor, wardId) {
+  if (simBackendAbort) simBackendAbort.abort();
+  simBackendAbort = new AbortController();
+  try {
+    await fetch('/api/simulate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: simBackendAbort.signal,
+      body: JSON.stringify({
+        rain_intensity: rainIntensity,
+        duration_min: durationMin,
+        drain_factor: drainFactor,
+        ward_id: wardId,
+        sparse: true,
+      }),
+    });
+    if (adminWardsLoaded && document.getElementById('lyr-wards')?.checked) {
+      await refreshAdminWardSummary();
+    }
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      // Non-fatal; canvas simulation remains live
+    }
+  }
 }
 
 function recalculateAdminSimulation(overrideRain = null, delayMs = 250) {
@@ -253,43 +437,143 @@ function recalculateAdminSimulation(overrideRain = null, delayMs = 250) {
     const rainIntensity = overrideRain !== null ? Number(overrideRain) : parseFloat(document.getElementById('adm-input-rain').value);
     const durationMin = parseFloat(document.getElementById('adm-input-duration').value);
     const drainFactor = Math.max(0.05, 1.0 - (parseFloat(document.getElementById('adm-input-silt').value) / 100.0) * 0.9);
+    const nextKey = `${rainIntensity}|${durationMin}|${drainFactor.toFixed(3)}|${simWardId || 'city'}`;
+    if (nextKey === lastAdminSimKey) return;
+    lastAdminSimKey = nextKey;
     simParams = { rainIntensity, durationMin, drainFactor };
 
-    if (!roadSubLayers.length) return;
-    let floodedCount = 0;
-    const hotspots = [];
-    for (let i = 0; i < roadSubLayers.length; i++) {
-      const { feat, layer } = roadSubLayers[i];
-      const st = computeRoadStyle(feat);
-      if (layer !== hoveredRoadLayer) layer.setStyle(st);
-      const d = feat.properties._liveDepth || 0;
-      if (d > 7.0) {
-        floodedCount += 1;
-        if (hotspots.length < 30) {
-          const coords = feat.geometry?.coordinates || [];
-          const mid = coords[Math.floor(coords.length / 2)];
-          if (mid) {
-            hotspots.push({
-              name: feat.properties.name || 'Urban Corridor',
-              depth_cm: d,
-              elevation_msl: feat.properties.elevation_msl || 4.0,
-              lat: mid[1],
-              lon: mid[0],
-            });
-          }
-        }
+    if (roadSubLayers.length) {
+      for (let i = 0; i < roadSubLayers.length; i++) {
+        const { feat, layer } = roadSubLayers[i];
+        const st = computeRoadStyle(feat);
+        if (layer !== hoveredRoadLayer) layer.setStyle(st);
       }
+      refreshAdminFloodCounters();
     }
-    hotspots.sort((a, b) => b.depth_cm - a.depth_cm);
-    floodedHotspots = hotspots;
-    document.getElementById('kpi-flooded').textContent = floodedCount.toLocaleString();
-    document.getElementById('hdr-adm-flooded').textContent = `${floodedCount.toLocaleString()} High-Risk`;
-    renderFloodedStreetsList();
 
     if (dispatchStart && dispatchEnd) requestAdminDispatchRoute();
     scheduleCouplingChartDraw();
+    syncBackendAdminSimulation(rainIntensity, durationMin, drainFactor, simWardId);
   }, delayMs);
 }
+
+function setAdminSimWard(wardId, options = {}) {
+  const { flyTo = true, openTab = false, uiSelectMode = null } = options;
+  const parsed = wardId ? parseInt(wardId, 10) : null;
+  simWardId = (parsed && parsed > 0) ? parsed : null;
+
+  const btnCity = document.getElementById('btn-scope-city');
+  const btnWard = document.getElementById('btn-scope-ward');
+  const sel = document.getElementById('adm-sim-ward');
+  const resetBtn = document.getElementById('btn-sim-city-reset');
+  const noteEl = document.getElementById('adm-sim-scope-note');
+  const focusLbl = document.getElementById('coupling-corridor-lbl');
+  const wardMode = uiSelectMode !== null ? uiSelectMode : Boolean(simWardId);
+
+  if (btnCity) btnCity.classList.toggle('active', !wardMode);
+  if (btnWard) btnWard.classList.toggle('active', wardMode);
+  if (sel) {
+    sel.hidden = !wardMode;
+    sel.value = simWardId ? String(simWardId) : '';
+  }
+  if (resetBtn) resetBtn.hidden = !simWardId;
+
+  const wardBaseStyle = { color: '#475569', weight: 1, dashArray: '4 4', fillColor: '#64748B', fillOpacity: 0.04 };
+  if (selectedAdminWardLayer) {
+    selectedAdminWardLayer.setStyle(wardBaseStyle);
+    selectedAdminWardLayer = null;
+  }
+
+  if (simWardId) {
+    // Ensure a meaningful storm intensity when operator targets a ward during clear sky
+    const rainInput = document.getElementById('adm-input-rain');
+    const sync = document.getElementById('adm-live-sync');
+    if (rainInput && parseFloat(rainInput.value) < 5) {
+      rainInput.value = '40';
+      document.getElementById('adm-val-rain').textContent = '40 mm/hr';
+      if (sync) sync.checked = false;
+    } else if (sync && sync.checked) {
+      sync.checked = false;
+    }
+
+    const entry = wardGeoFeaturesById.get(simWardId);
+    const meta = entry?.props || {};
+    const zoneLabel = meta.zone_name ? ` (${meta.zone_name})` : '';
+    if (noteEl) {
+      noteEl.textContent = `Targeted Rain Scope: Ward #${simWardId}${zoneLabel}. Roads outside this ward stay dry (0.0 cm).`;
+      noteEl.hidden = false;
+    }
+    if (focusLbl && !selectedChartRoadFeature) {
+      focusLbl.textContent = `Focus: Ward #${simWardId}${zoneLabel}`;
+    }
+    if (entry?.layer) {
+      if (!map.hasLayer(wardLayerGroup)) {
+        const lyrCb = document.getElementById('lyr-wards');
+        if (lyrCb) lyrCb.checked = true;
+        map.addLayer(wardLayerGroup);
+      }
+      entry.layer.setStyle({ color: '#1D4ED8', weight: 2.5, dashArray: '', fillColor: '#3B82F6', fillOpacity: 0.14 });
+      selectedAdminWardLayer = entry.layer;
+      if (flyTo) {
+        map.fitBounds(entry.layer.getBounds(), { padding: [70, 70], maxZoom: 15 });
+      }
+    }
+    if (openTab) switchAdminTab('sim');
+    const mobTtl = document.getElementById('adm-mob-sum-title');
+    if (mobTtl) mobTtl.textContent = `Ward #${simWardId}${zoneLabel}`;
+    showToast(`Simulating rain inside Ward #${simWardId}${zoneLabel}`);
+  } else {
+    const mobTtl = document.getElementById('adm-mob-sum-title');
+    if (mobTtl) mobTtl.textContent = 'City Simulation · Complete City';
+    if (noteEl) {
+      noteEl.textContent = '';
+      noteEl.hidden = true;
+    }
+    if (focusLbl && !selectedChartRoadFeature) {
+      focusLbl.textContent = 'Focus: City Critical Corridor';
+    }
+    if (flyTo && !wardMode) {
+      showToast('Simulation scope reset to Complete City (74,425 corridors)');
+    }
+  }
+
+  lastAdminSimKey = '';
+  recalculateAdminSimulation(null, 20);
+}
+
+document.getElementById('btn-scope-city')?.addEventListener('click', () => {
+  setAdminSimWard(null, { flyTo: Boolean(simWardId), uiSelectMode: false });
+});
+document.getElementById('btn-scope-ward')?.addEventListener('click', () => {
+  loadAdminWardBoundaries();
+  if (simWardId) {
+    setAdminSimWard(simWardId, { flyTo: false, uiSelectMode: true });
+  } else {
+    document.getElementById('btn-scope-city')?.classList.remove('active');
+    document.getElementById('btn-scope-ward')?.classList.add('active');
+    const sel = document.getElementById('adm-sim-ward');
+    if (sel) {
+      sel.hidden = false;
+      sel.focus();
+    }
+  }
+});
+document.getElementById('adm-sim-ward')?.addEventListener('change', e => {
+  const val = e.target.value;
+  setAdminSimWard(val || null, { flyTo: Boolean(val), uiSelectMode: true });
+});
+document.getElementById('btn-sim-city-reset')?.addEventListener('click', () => {
+  setAdminSimWard(null, { flyTo: true, uiSelectMode: false });
+});
+
+document.addEventListener('click', e => {
+  const btn = e.target.closest?.('.ward-sim-btn');
+  if (!btn) return;
+  const wid = parseInt(btn.dataset.simWardId, 10);
+  if (!wid) return;
+  map.closePopup();
+  setAdminSimWard(wid, { flyTo: true, openTab: true, uiSelectMode: true });
+});
 
 ['adm-input-rain', 'adm-input-duration', 'adm-input-silt'].forEach(id => {
   document.getElementById(id).addEventListener('input', e => {
@@ -311,15 +595,45 @@ document.getElementById('adm-live-sync').addEventListener('change', e => {
 });
 
 // --- Inspector Panel (Street & Manhole) ---
-function showRoadInInspector(info) {
+function showRoadInInspector(info, openMobileSheet = false) {
   selectedInspectorManhole = null;
   document.getElementById('adm-mh-actions').hidden = true;
+  const histBox = document.getElementById('adm-mh-history-box');
+  if (histBox) histBox.hidden = true;
   document.getElementById('insp-title').textContent = 'Street Hydraulic Inspector';
   document.getElementById('adm-road-name').textContent = info.name;
   document.getElementById('adm-road-elev').textContent = `${info.elevation_msl} m MSL`;
   const depth = info.depth_cm ?? 0.0;
   const statusLbl = depth > 7.0 ? 'FLOODED' : (depth >= 1.5 ? 'CAUTION' : 'CLEAR');
   document.getElementById('adm-road-meta').textContent = `Pipe: ${info.pipe_dia_mm || 350}mm · Depth: ${depth} cm (${statusLbl})`;
+  if (openMobileSheet && window.innerWidth <= 768) setAdminMobileSheet('inspector');
+}
+
+async function loadInspectorHistory(mhId) {
+  const box = document.getElementById('adm-mh-history-box');
+  const sumEl = document.getElementById('adm-mh-history-sum');
+  const metaEl = document.getElementById('adm-mh-history-meta');
+  const listEl = document.getElementById('adm-mh-history-list');
+  if (!box || !mhId) return;
+  box.hidden = false;
+  if (listEl) listEl.innerHTML = '<span>Loading timeline...</span>';
+  try {
+    const h = await fetch(`/api/manholes/${encodeURIComponent(mhId)}/history`).then(r => (r.ok ? r.json() : null));
+    if (!h) return;
+    const tc = Number(h.total_complaints || 0);
+    const lr = h.last_reported_at || 'N/A';
+    const af = h.avg_resolution_hours != null ? `${h.avg_resolution_hours} hrs` : 'Pending';
+    if (sumEl) sumEl.textContent = `Complaint History (Reported ${tc} time${tc === 1 ? '' : 's'})`;
+    if (metaEl) metaEl.textContent = `Last raised: ${lr} · Avg fix time: ${af}`;
+    if (listEl) {
+      const evs = h.history || [];
+      listEl.innerHTML = evs.length
+        ? evs.slice().reverse().slice(0, 8).map(ev =>
+            `<div class="adm-hist-ev"><b>${escapeHtml(ev.event_type)}</b> · ${escapeHtml(ev.timestamp)}${ev.notes ? ` — ${escapeHtml(ev.notes)}` : ''}</div>`
+          ).join('')
+        : '<span>No past complaint events logged.</span>';
+    }
+  } catch {}
 }
 
 function inspectManholeInCard(mh) {
@@ -329,6 +643,8 @@ function inspectManholeInCard(mh) {
   document.getElementById('adm-road-elev').textContent = `${mh.elevation_msl || 4.0} m MSL`;
   document.getElementById('adm-road-meta').textContent = `Status: ${mh.status}${mh.verified ? ' (Verified)' : ''} · ${mh.report_notes || 'Stormwater chamber'}`;
   document.getElementById('adm-mh-actions').hidden = false;
+  loadInspectorHistory(mh.id);
+  if (window.innerWidth <= 768) setAdminMobileSheet('inspector');
 }
 
 document.getElementById('btn-insp-verify').addEventListener('click', () => {
@@ -353,6 +669,7 @@ async function refreshAdminOverview() {
     renderCitizenReportsList();
     renderResolvedAuditsList(mh.resolved_audits || []);
     scheduleCouplingChartDraw();
+    lastAdminSimKey = '';
     recalculateAdminSimulation();
   } catch (err) {
     console.error('Admin overview err:', err);
@@ -375,12 +692,17 @@ function renderCitizenReportsList() {
   }
 
   el.innerHTML = filtered.map(item => {
-    const verBadge = item.verified
-      ? `<span class="badge-tag badge-verified">VERIFIED</span>`
-      : `<span class="badge-tag badge-unverified">SEVERE</span>`;
+    const confs = Number(item.confirmations || 1);
+    const isCommVerified = Boolean(item.verified || item.community_status === 'COMMUNITY_VERIFIED' || confs >= 3);
+    const verBadge = isCommVerified
+      ? `<span class="badge-tag badge-verified">COMMUNITY VERIFIED (${confs})</span>`
+      : `<span class="badge-tag badge-unverified">PENDING (${confs}/3)</span>`;
     const reporterTxt = escapeHtml(item.reporter_name || 'Verified Citizen');
-    const couponCue = !item.verified
-      ? `<div class="coupon-unlock-pill">🪙 +50 Civic Credits on Verify</div>`
+    const repCount = Number(item.total_complaints || 1);
+    const lastRaised = escapeHtml(item.last_reported_at || item.last_reported || 'Recent');
+    const avgFix = item.avg_resolution_hours != null ? `${item.avg_resolution_hours} hrs` : 'Pending';
+    const couponCue = !isCommVerified
+      ? `<div class="coupon-unlock-pill">🪙 +50 Civic Credits on Verify · 👍 ${confs} confirmation${confs === 1 ? '' : 's'}</div>`
       : '';
     return `
       <li class="entity-item">
@@ -392,6 +714,11 @@ function renderCitizenReportsList() {
           <b>👤 ${reporterTxt}</b> · Verified Citizen<br>
           ${escapeHtml(item.street || 'Urban Corridor')}${item.last_reported ? ` · ${escapeHtml(item.last_reported)}` : ''}<br>
           ${escapeHtml(item.report_notes || 'Waterlogging / Choke reported')}
+          <div class="adm-hist-inline">Reported <b>${repCount}</b>× · Last: ${lastRaised} · Avg fix: <b>${avgFix}</b></div>
+          <details class="adm-history-box" data-hist-id="${escapeHtml(item.id)}">
+            <summary>Complaint History Timeline</summary>
+            <div class="adm-hist-list"><small>Expanding timeline...</small></div>
+          </details>
           ${couponCue}
         </div>
         ${item.has_image ? `<div class="report-thumb-wrap" data-thumb-id="${escapeHtml(item.id)}"><small style="color:var(--accent-cyan);">Loading photo...</small></div>` : ''}
@@ -399,6 +726,7 @@ function renderCitizenReportsList() {
           <button type="button" class="mini-btn" onclick="adminFlyTo(${item.lat}, ${item.lon}, 17)">Locate</button>
           <button type="button" class="mini-btn mini-btn-amber" onclick="adminVerifyManhole('${item.id}')">Verify &amp; Recalibrate</button>
           <button type="button" class="mini-btn mini-btn-green" onclick="adminClearManhole('${item.id}')">Mark Cleared</button>
+          <button type="button" class="mini-btn" style="color:#B91C1C;border-color:#FECACA;" onclick="adminRejectManhole('${item.id}')">Reject</button>
         </div>
       </li>
     `;
@@ -417,6 +745,26 @@ function renderCitizenReportsList() {
     } catch {
       box.remove();
     }
+  });
+
+  // Lazy-load complaint timeline when admin expands a report's history box
+  el.querySelectorAll('details[data-hist-id]').forEach(det => {
+    det.addEventListener('toggle', async () => {
+      if (!det.open || det.dataset.loaded) return;
+      det.dataset.loaded = '1';
+      const list = det.querySelector('.adm-hist-list');
+      try {
+        const h = await fetch(`/api/manholes/${encodeURIComponent(det.dataset.histId)}/history`).then(r => r.json());
+        const evs = h?.history || [];
+        list.innerHTML = evs.length
+          ? evs.slice().reverse().slice(0, 8).map(ev =>
+              `<div class="adm-hist-ev"><b>${escapeHtml(ev.event_type)}</b> · ${escapeHtml(ev.timestamp)}${ev.notes ? ` — ${escapeHtml(ev.notes)}` : ''}</div>`
+            ).join('')
+          : '<span>No past history logged.</span>';
+      } catch {
+        list.innerHTML = '<span>Unable to load timeline.</span>';
+      }
+    });
   });
 }
 
@@ -440,11 +788,11 @@ function renderFloodedStreetsList() {
     : `<li class="empty-hint">No flooded streets (&gt;7 cm) under current simulation.</li>`;
 }
 
-window.adminFlyTo = function(lat, lon, zoom = 16) {
+window.adminFlyTo = function (lat, lon, zoom = 16) {
   map.flyTo([lat, lon], zoom, { duration: 0.6 });
 };
 
-window.adminVerifyManhole = async function(mhId) {
+window.adminVerifyManhole = async function (mhId) {
   const res = await fetch(`/api/admin/manholes/${encodeURIComponent(mhId)}/verify`, { method: 'POST' }).then(r => r.json());
   const credited = res.awarded_credits?.[0];
   showToast(credited ? `Verified ${mhId} · +${credited.credits} Civic Credits awarded to ${credited.citizen_name}` : (res.message || `Verified ${mhId} & recalibrated runoff`));
@@ -452,7 +800,20 @@ window.adminVerifyManhole = async function(mhId) {
   refreshManholesViewport();
 };
 
-window.adminClearManhole = function(mhId) {
+window.adminRejectManhole = async function (mhId) {
+  const reason = window.prompt('Rejection reason (e.g., Photo unclear / Duplicate report / Outside 50m geofence):', 'Photo unclear');
+  if (reason === null) return;
+  const res = await fetch(`/api/admin/manholes/${encodeURIComponent(mhId)}/reject`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason: reason.trim() || 'Photo unclear' }),
+  }).then(r => r.json());
+  showToast(res.message || `Rejected ${mhId}`);
+  await refreshAdminOverview();
+  refreshManholesViewport();
+};
+
+window.adminClearManhole = function (mhId) {
   openAdminResolveModal(mhId);
 };
 
@@ -615,7 +976,7 @@ function bindAdminResolveEvents() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: mhId,
-          resolution_notes: notes || 'Field crew verified drain clearance',
+          notes: notes || 'Field crew verified drain clearance',
           reporter_lat: tel.lat,
           reporter_lon: tel.lon,
           distance_m: Number(tel.distM.toFixed(1)),
@@ -626,7 +987,7 @@ function bindAdminResolveEvents() {
       });
       const res = await resp.json();
       if (!resp.ok) {
-        showToast(res.detail || 'Resolution rejected by 50m geofence policy');
+        showToast(res.message || res.detail || 'Resolution rejected by 50m geofence policy');
         submitBtn.disabled = false;
         submitBtn.textContent = 'Verify Clearance & Restore Capacity';
         return;
@@ -792,17 +1153,31 @@ const adminLoadedRoadFids = new Set();
 let adminRoadsAbort = null;
 let adminRoadsTimer = null;
 let adminBootSplashHidden = false;
+let hoverInspRaf = null;
+let pendingHoverInfo = null;
+
+function scheduleHoverInspector(info) {
+  pendingHoverInfo = info;
+  if (hoverInspRaf) return;
+  hoverInspRaf = requestAnimationFrame(() => {
+    hoverInspRaf = null;
+    if (pendingHoverInfo) showRoadInInspector(pendingHoverInfo);
+  });
+}
 
 function scheduleAdminRoadsRefresh() {
   clearTimeout(adminRoadsTimer);
-  adminRoadsTimer = setTimeout(refreshAdminRoadsViewport, 180);
+  adminRoadsTimer = setTimeout(() => {
+    if (adminBootSplashHidden && map.getZoom() < 13) return;
+    refreshAdminRoadsViewport();
+  }, 240);
 }
 
 function refreshAdminRoadsViewport() {
   if (adminRoadsAbort) adminRoadsAbort.abort();
   adminRoadsAbort = new AbortController();
 
-  const b = map.getBounds().pad(0.18);
+  const b = map.getBounds().pad(0.15);
   const zoom = Math.round(map.getZoom());
   const qs = new URLSearchParams({
     min_lat: b.getSouth().toFixed(6),
@@ -810,14 +1185,14 @@ function refreshAdminRoadsViewport() {
     max_lat: b.getNorth().toFixed(6),
     max_lon: b.getEast().toFixed(6),
     zoom: String(zoom),
-    max_features: '3000',
+    max_features: '1800',
     include_flooded: '1',
   });
 
   fetch(`/api/roads/viewport?${qs.toString()}`, { signal: adminRoadsAbort.signal })
     .then(r => r.json())
     .then(data => {
-      if (roadSubLayers.length > 7500) {
+      if (roadSubLayers.length > 4500) {
         roadLayerGroup.clearLayers();
         roadSubLayers = [];
         adminLoadedRoadFids.clear();
@@ -835,16 +1210,17 @@ function refreshAdminRoadsViewport() {
 
       if (incoming.length) {
         const layerBatch = L.geoJSON({ type: 'FeatureCollection', features: incoming }, {
+          smoothFactor: 1.5,
           style: computeRoadStyle,
           onEachFeature: (feat, layer) => {
             feat._ffFid = Number.isInteger(feat.id) ? feat.id : roadSubLayers.length;
             roadSubLayers.push({ feat, layer });
             layer.on('mouseover', () => {
-              if (hoveredRoadLayer) hoveredRoadLayer.setStyle(computeRoadStyle(hoveredRoadLayer.feature));
+              if (hoveredRoadLayer) hoveredRoadLayer.setStyle(styleForAdminDepth(hoveredRoadLayer.feature?.properties?._liveDepth ?? 0));
               hoveredRoadLayer = layer;
               layer.setStyle({ color: '#06B6D4', weight: 5, opacity: 1.0 });
               const p = feat.properties || {};
-              showRoadInInspector({
+              scheduleHoverInspector({
                 name: p.name || p.highway || 'Urban Corridor',
                 elevation_msl: p.elevation_msl || 4.0,
                 pipe_dia_mm: p.pipe_dia_mm || 350,
@@ -853,7 +1229,7 @@ function refreshAdminRoadsViewport() {
             });
             layer.on('mouseout', () => {
               if (hoveredRoadLayer === layer) {
-                layer.setStyle(computeRoadStyle(feat));
+                layer.setStyle(styleForAdminDepth(feat.properties?._liveDepth ?? 0));
                 hoveredRoadLayer = null;
               }
             });
@@ -872,7 +1248,7 @@ function refreshAdminRoadsViewport() {
                 elevation_msl: p.elevation_msl || 4.0,
                 pipe_dia_mm: p.pipe_dia_mm || 350,
                 depth_cm: p._liveDepth || 0.0,
-              });
+              }, true);
             });
           },
         });
@@ -881,9 +1257,9 @@ function refreshAdminRoadsViewport() {
         } else {
           layerBatch.eachLayer(l => roadGeoLayer.addLayer(l));
         }
+        refreshAdminFloodCounters();
       }
 
-      recalculateAdminSimulation(null, 20);
       if (!adminBootSplashHidden) {
         adminBootSplashHidden = true;
         window.FloodForgeBootSplash?.hide();
@@ -902,7 +1278,7 @@ function refreshAdminRoadsViewport() {
 
 function scheduleManholesRefresh() {
   clearTimeout(mhTimer);
-  mhTimer = setTimeout(refreshManholesViewport, 120);
+  mhTimer = setTimeout(refreshManholesViewport, 180);
 }
 
 function refreshManholesViewport() {
@@ -918,7 +1294,7 @@ function refreshManholesViewport() {
     max_lat: b.getNorth().toFixed(6),
     max_lon: b.getEast().toFixed(6),
     zoom: String(zoom),
-    limit: '3000',
+    limit: '1500',
   });
 
   fetch(`/api/manholes/viewport?${qs.toString()}`, { signal: mhAbort.signal, priority: 'low' })
@@ -972,17 +1348,41 @@ function refreshManholesViewport() {
     .catch(err => { if (err.name !== 'AbortError') console.error('Manhole viewport err:', err); });
 }
 
+function renderAdminHospitalsCanvas() {
+  if (!allHospitalsGeo) return;
+  const zoom = map.getZoom();
+  const tier = zoom >= 13 ? 'detail' : 'major';
+  if (hospitalsLastZoomTier === tier && hospitalLayerGroup.getLayers().length > 0) return;
+  hospitalsLastZoomTier = tier;
+  hospitalLayerGroup.clearLayers();
+
+  const feats = allHospitalsGeo.features || [];
+  const subset = tier === 'detail'
+    ? feats
+    : feats.filter((f, idx) => ((f.properties?.type || '').toLowerCase() === 'hospital') || idx % 6 === 0);
+
+  subset.forEach(f => {
+    const coords = f.geometry?.coordinates;
+    if (!coords || coords.length < 2) return;
+    const isHosp = (f.properties?.type || '').toLowerCase() === 'hospital';
+    const marker = L.circleMarker([coords[1], coords[0]], {
+      radius: tier === 'detail' ? (isHosp ? 5 : 3.5) : 4,
+      fillColor: isHosp ? '#DC2626' : '#2563EB',
+      color: '#FFFFFF',
+      weight: 1.3,
+      fillOpacity: 0.9,
+    });
+    marker.bindPopup(`<b>🏥 ${escapeHtml(f.properties?.name || 'Hospital')}</b>`);
+    hospitalLayerGroup.addLayer(marker);
+  });
+}
+
 function loadHospitalsOnce() {
   fetch('/api/hospitals', { priority: 'low' })
     .then(r => r.json())
     .then(data => {
-      const hLayer = L.geoJSON(data, {
-        pointToLayer: (f, ll) => L.marker(ll, {
-          icon: L.divIcon({ className: 'hospital-marker', html: '+', iconSize: [16, 16], iconAnchor: [8, 8] }),
-        }),
-        onEachFeature: (f, l) => l.bindPopup(`<b>🏥 ${escapeHtml(f.properties?.name || 'Hospital')}</b>`),
-      });
-      hospitalLayerGroup.addLayer(hLayer);
+      allHospitalsGeo = data;
+      renderAdminHospitalsCanvas();
     })
     .catch(err => console.error('Hospitals err:', err));
 }
@@ -1102,6 +1502,10 @@ function toggleDispatchPick(mode) {
   if (dispatchPickMode) {
     banner.textContent = dispatchPickMode === 'start' ? 'Click on map to set Dispatch Origin' : 'Click on map to set Emergency Destination';
     banner.hidden = false;
+    if (window.innerWidth <= 768) {
+      setAdminMobileSheet('collapsed');
+      showToast(banner.textContent);
+    }
   } else {
     banner.hidden = true;
   }
@@ -1113,6 +1517,7 @@ function handleDispatchMapPick(lat, lon) {
   if (dispatchPickMode === 'start') setDispatchOrigin(lat, lon, lbl);
   else setDispatchDestination(lat, lon, lbl);
   toggleDispatchPick(null);
+  if (window.innerWidth <= 768) setAdminMobileSheet('dispatch');
   return true;
 }
 
@@ -1158,6 +1563,7 @@ async function requestAdminDispatchRoute() {
         duration_min: simParams.durationMin,
         drain_factor: simParams.drainFactor,
         vehicle_profile: vehicleProfile,
+        ward_id: simWardId,
       }),
     }).then(r => r.json());
 
@@ -1213,7 +1619,7 @@ function bindDispatchAutocomplete(inputId, dropId, onSelect) {
           drop.appendChild(d);
         });
         drop.hidden = false;
-      } catch {}
+      } catch { }
     }, 280);
   });
 }
@@ -1264,6 +1670,14 @@ document.getElementById('lyr-nowcast').addEventListener('change', e => {
     map.removeLayer(nowcastTracksGroup);
   }
 });
+document.getElementById('lyr-wards')?.addEventListener('change', e => {
+  if (e.target.checked) {
+    map.addLayer(wardLayerGroup);
+    loadAdminWardBoundaries();
+  } else {
+    map.removeLayer(wardLayerGroup);
+  }
+});
 
 // --- Omnibox Search (Streets, Localities & GCC-MH-IDs) ---
 const searchInput = document.getElementById('admin-search');
@@ -1306,7 +1720,7 @@ searchInput.addEventListener('input', () => {
         searchDrop.appendChild(div);
         searchDrop.hidden = false;
       })
-      .catch(() => {});
+      .catch(() => { });
     return;
   }
 
@@ -1327,7 +1741,7 @@ searchInput.addEventListener('input', () => {
           searchDrop.appendChild(div);
         });
         searchDrop.hidden = !items.length;
-      } catch {}
+      } catch { }
     }, 280);
   }
 });
@@ -1487,10 +1901,11 @@ function renderDrainageCouplingChart() {
     lastChartPoints.push({ ...row, x: cx, y: dy });
 
     // Axis labels (show cleanly without crowding)
-    if (row.horizon === 0 || row.horizon === 30 || row.horizon === 60 || row.horizon === 90 || row.horizon === 120 || row.horizon === 180) {
+    if (row.horizon === 0 || row.horizon === 30 || row.horizon === 60 || row.horizon === 120 || row.horizon === 180) {
       ctx.fillStyle = isActive ? (isDark ? '#FAFAFA' : '#0F172A') : axisCol;
       ctx.textAlign = 'center';
-      ctx.fillText(row.label, cx, h - 4);
+      const shortLbl = row.horizon === 0 ? 'Now' : (row.horizon === 120 ? '+2h' : (row.horizon === 180 ? '+3h' : row.label));
+      ctx.fillText(shortLbl, cx, h - 4);
     }
   });
 
@@ -1592,6 +2007,105 @@ function renderDrainageCouplingChart() {
   window.addEventListener('resize', scheduleCouplingChartDraw);
 })();
 
+let adminWardsLoaded = false;
+let adminWardSummaryMap = {};
+let selectedAdminWardLayer = null;
+
+async function refreshAdminWardSummary() {
+  try {
+    const res = await fetch('/api/wards/summary', { priority: 'low' });
+    if (!res.ok) return;
+    const data = await res.json();
+    adminWardSummaryMap = data?.wards || {};
+  } catch {}
+}
+
+async function loadAdminWardBoundaries() {
+  if (adminWardsLoaded) {
+    await refreshAdminWardSummary();
+    return;
+  }
+  adminWardsLoaded = true;
+  const baseStyle = { color: '#475569', weight: 1, dashArray: '4 4', fillColor: '#64748B', fillOpacity: 0.04 };
+  try {
+    const [wRes] = await Promise.all([fetch('/api/wards', { priority: 'low' }), refreshAdminWardSummary()]);
+    if (!wRes.ok) return;
+    const geo = await wRes.json();
+    wardLayerGroup.clearLayers();
+    wardGeoFeaturesById.clear();
+
+    const computeBbox = geom => {
+      let minLon = 180, minLat = 90, maxLon = -180, maxLat = -90;
+      const scan = arr => {
+        if (!Array.isArray(arr) || !arr.length) return;
+        if (typeof arr[0] === 'number') {
+          if (arr[0] < minLon) minLon = arr[0];
+          if (arr[0] > maxLon) maxLon = arr[0];
+          if (arr[1] < minLat) minLat = arr[1];
+          if (arr[1] > maxLat) maxLat = arr[1];
+          return;
+        }
+        for (let i = 0; i < arr.length; i++) scan(arr[i]);
+      };
+      scan(geom?.coordinates);
+      return [minLon, minLat, maxLon, maxLat];
+    };
+
+    const sortedWards = [];
+    const wLayer = L.geoJSON(geo, {
+      smoothFactor: 1.5,
+      style: () => baseStyle,
+      onEachFeature: (feat, lyr) => {
+        const p = feat.properties || {};
+        const wid = parseInt(p.ward_id, 10);
+        if (wid > 0) {
+          wardGeoFeaturesById.set(wid, {
+            props: p,
+            geometry: feat.geometry,
+            bbox: computeBbox(feat.geometry),
+            layer: lyr,
+          });
+          sortedWards.push(p);
+        }
+        lyr.on('click', async e => {
+          if (handleDispatchMapPick(e.latlng.lat, e.latlng.lng)) return;
+          L.DomEvent.stopPropagation(e);
+          if (selectedAdminWardLayer && selectedAdminWardLayer !== lyr) {
+            selectedAdminWardLayer.setStyle(baseStyle);
+          }
+          selectedAdminWardLayer = lyr;
+          lyr.setStyle({ color: '#1D4ED8', weight: 2.2, dashArray: '', fillColor: '#3B82F6', fillOpacity: 0.14 });
+          await refreshAdminWardSummary();
+          const s = adminWardSummaryMap[String(p.ward_id)] || {};
+          const html = `
+            <div style="font-family:Inter,sans-serif;font-size:12px;line-height:1.5;">
+              <strong>Ward #${p.ward_id} — ${escapeHtml(p.zone_name || 'Chennai')}</strong><br>
+              <span>Avg Depth: <b>${s.avg_depth_cm ?? 0} cm</b> (Max ${s.max_depth_cm ?? 0} cm)</span><br>
+              <span>Flooded Streets: <b>${s.flooded_roads ?? 0}</b> / ${s.road_count ?? 0}</span><br>
+              <span>Open Blocked Drains: <b>${s.blocked_manholes ?? 0}</b></span>
+              <button type="button" class="ward-sim-btn" data-sim-ward-id="${p.ward_id}">Simulate Rain in Ward #${p.ward_id}</button>
+            </div>
+          `;
+          lyr.bindPopup(html).openPopup(e.latlng);
+        });
+      },
+    });
+    wardLayerGroup.addLayer(wLayer);
+    wLayer.bringToBack();
+
+    const sel = document.getElementById('adm-sim-ward');
+    if (sel && sortedWards.length) {
+      sortedWards.sort((a, b) => (a.ward_id || 0) - (b.ward_id || 0));
+      sel.innerHTML = '<option value="">Choose a GCC Ward (1–200)...</option>' +
+        sortedWards.map(w => `<option value="${w.ward_id}">Ward #${w.ward_id} — ${escapeHtml(w.zone_name || w.ward_name || 'Chennai')}</option>`).join('');
+      if (simWardId) sel.value = String(simWardId);
+    }
+  } catch (err) {
+    adminWardsLoaded = false;
+    console.error('Admin ward boundaries err:', err);
+  }
+}
+
 // --- Boot Operational Command Center ---
 window.FloodForgeBootSplash?.setProgress(52, 'Streaming viewport roads & drainage telemetry...');
 map.on('moveend', () => {
@@ -1599,11 +2113,17 @@ map.on('moveend', () => {
   scheduleAdminRoadsRefresh();
 });
 map.on('zoomend', () => {
-  if (roadGeoLayer) roadGeoLayer.setStyle(computeRoadStyle);
+  updateAdminRoadZoomLod();
+  renderAdminHospitalsCanvas();
 });
 scheduleCouplingChartDraw();
 refreshAdminOverview();
 refreshManholesViewport();
-loadHospitalsOnce();
 refreshAdminRoadsViewport();
 fetchAdminNowcast();
+setTimeout(() => {
+  loadHospitalsOnce();
+  if (document.getElementById('lyr-wards')?.checked) {
+    loadAdminWardBoundaries();
+  }
+}, 220);

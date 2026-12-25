@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark" class="ff-research-page">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FloodForge — Hydro-Meteorological Research Observatory</title>
+  <link rel="icon" type="image/png" href="/img/floodforge-logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/research.css?v=20261224b" />
+  <link rel="stylesheet" href="/shared-nav.css?v=20261224a" />
+</head>
+<body class="ff-research-body">
+  <!-- Unified Branded Loading Screen -->
+  <div id="ff-boot-splash" class="ff-boot-splash" data-splash-min="450" role="status" aria-live="polite">
+    <div class="ff-boot-grid" aria-hidden="true"></div>
+    <div class="ff-boot-cloud c1" aria-hidden="true"></div>
+    <div class="ff-boot-cloud c2" aria-hidden="true"></div>
+    <svg class="ff-boot-topo" viewBox="0 0 1200 700" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M-40,510 C220,420 420,560 660,440 C900,320 1050,410 1260,310" />
+      <path d="M-40,360 C210,280 460,410 710,295 C940,185 1070,260 1260,175" />
+      <path d="M-40,615 C260,550 510,645 770,540 C990,450 1100,515 1260,435" />
+    </svg>
+    <div class="ff-boot-card">
+      <div class="ff-boot-brand-row">
+        <div class="ff-boot-emblem">
+          <span class="ff-boot-ring" aria-hidden="true"></span>
+          <span class="ff-boot-ring r2" aria-hidden="true"></span>
+          <span class="ff-boot-sweep" aria-hidden="true"></span>
+          <img src="/img/floodforge-logo.png" alt="FloodForge" class="ff-boot-logo" width="44" height="44" />
+        </div>
+        <div class="ff-boot-title-wrap">
+          <h1 class="ff-boot-title">FloodForge</h1>
+          <p class="ff-boot-sub">Hydro-Meteorological Research Observatory</p>
+        </div>
+      </div>
+      <div class="ff-boot-stage-box" aria-hidden="true">
+        <svg class="ff-boot-stage-svg" viewBox="0 0 320 84">
+          <defs>
+            <linearGradient id="ffUnifiedRouteGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#3B82F6" />
+              <stop offset="55%" stop-color="#22D3EE" />
+              <stop offset="100%" stop-color="#10B981" />
+            </linearGradient>
+          </defs>
+          <path d="M12,64 L308,64 M26,20 L294,20 M92,8 L92,78 M214,8 L214,78" stroke="rgba(148,163,184,0.22)" stroke-width="1" />
+          <ellipse class="ff-flood-zone" cx="152" cy="47" rx="38" ry="15" />
+          <path class="ff-blocked-line" d="M 26,64 L 152,47 L 294,40" />
+          <path class="ff-safe-route" d="M 26,64 C 68,64 88,18 152,18 C 216,18 238,54 294,40" />
+          <circle cx="26" cy="64" r="5" fill="#3B82F6" stroke="#FFF" stroke-width="1.8" />
+          <circle class="ff-route-beacon" cx="0" cy="0" r="4.5" />
+          <circle class="ff-hosp-pin" cx="294" cy="40" r="9.5" />
+          <text class="ff-hosp-text" x="294" y="43.5">λ</text>
+        </svg>
+        <div class="ff-stage-caption">
+          <span class="warn">Past 7d Archive</span>
+          <span class="ok">✓ Coupled DEM + MOSDAC Model</span>
+        </div>
+      </div>
+      <div class="ff-boot-steps" id="ff-boot-steps">
+        <div class="ff-boot-step is-active" data-step="1">1. Open-Meteo 7d</div>
+        <div class="ff-boot-step" data-step="2">2. Rate-Balance</div>
+        <div class="ff-boot-step" data-step="3">3. Phase Field</div>
+      </div>
+      <div class="ff-boot-track"><div id="ff-boot-bar" class="ff-boot-bar"></div></div>
+      <div class="ff-boot-meta">
+        <span id="ff-boot-stage">Evaluating local corridor hydraulics...</span>
+        <span id="ff-boot-pct" class="ff-boot-pct">24%</span>
+      </div>
+    </div>
+  </div>
+  <script src="/js/bootSplash.js?v=20261224a"></script>
+  <script>window.FloodForgeBootSplash.setProgress(48, 'Computing spatial flood footprint & regime matrix...');</script>
+
+  <!-- Unified Fixed-Position Top Navigation Bar -->
+  <header class="ff-unified-header ff-sticky-nav sci-header">
+    <div class="ff-nav-left sci-brand">
+      <a href="/" class="ff-brand-link" title="Back to Citizen Safe Map">
+        <img src="/img/floodforge-logo.png" alt="FloodForge" class="brand-logo" width="36" height="36" />
+        <div class="ff-brand-copy">
+          <strong>FloodForge</strong>
+          <span>Hydro-Observatory</span>
+        </div>
+      </a>
+    </div>
+
+    <nav class="ff-nav-center" aria-label="Portal Switcher">
+      <div class="portal-switch" role="navigation" aria-label="Portal Switcher">
+        <a href="/" class="portal-pill portal-link">Citizen Map</a>
+        <a href="/rewards" class="portal-pill portal-link">Rewards</a>
+        <span class="portal-pill portal-active">Research</span>
+        <a href="/admin" class="portal-pill portal-link">Municipal Admin</a>
+      </div>
+    </nav>
+
+    <div class="ff-nav-right sci-actions">
+      <button id="rs-export-btn" class="sci-btn" type="button" title="Export JSON research brief">
+        Export JSON
+      </button>
+      <button id="rs-theme-toggle" class="sci-icon-btn" type="button" title="Toggle Light / Dark Observatory">
+        <span id="rs-theme-icon">🌙</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="sci-main">
+    <!-- Compact Parameter Console -->
+    <section class="sci-console" aria-label="Experimental Controls">
+      <div class="sci-ctrl-grid">
+        <label class="sci-field">
+          <span>Locality</span>
+          <select id="rs-locality-select" class="sci-select">
+            <option value="tnagar">T. Nagar</option>
+          </select>
+        </label>
+
+        <label class="sci-field sci-field-num">
+          <span>Lat</span>
+          <input id="rs-lat-input" class="sci-input mono" type="number" step="0.0001" value="13.0418" />
+        </label>
+
+        <label class="sci-field sci-field-num">
+          <span>Lon</span>
+          <input id="rs-lon-input" class="sci-input mono" type="number" step="0.0001" value="80.2341" />
+        </label>
+
+        <label class="sci-field sci-field-num">
+          <span>Radius</span>
+          <select id="rs-radius-select" class="sci-select mono">
+            <option value="1000">1.0 km</option>
+            <option value="2000" selected>2.0 km</option>
+            <option value="3000">3.0 km</option>
+            <option value="5000">5.0 km</option>
+          </select>
+        </label>
+
+        <div class="sci-slider-box">
+          <div class="sci-slider-top">
+            <span>Rain Intensity</span>
+            <strong id="rs-rain-val" class="mono">25 mm/hr</strong>
+          </div>
+          <input id="rs-rain-slider" type="range" min="0" max="150" step="5" value="25" />
+        </div>
+
+        <div class="sci-slider-box">
+          <div class="sci-slider-top">
+            <span>Duration</span>
+            <strong id="rs-duration-val" class="mono">60 min</strong>
+          </div>
+          <input id="rs-duration-slider" type="range" min="15" max="180" step="15" value="60" />
+        </div>
+
+        <div class="sci-slider-box">
+          <div class="sci-slider-top">
+            <span>Drain Silt / Choke</span>
+            <strong id="rs-silt-val" class="mono">50%</strong>
+          </div>
+          <input id="rs-silt-slider" type="range" min="0" max="90" step="5" value="50" />
+        </div>
+
+        <button id="rs-run-btn" class="sci-btn sci-btn-primary" type="button">Run Model</button>
+      </div>
+
+      <!-- Telemetry Status & Proportional Trafficability Strip -->
+      <div class="sci-telemetry-strip">
+        <div class="sci-status-left">
+          <span id="rs-status-badge" class="sci-pill">Syncing...</span>
+          <span id="rs-source-meta" class="sci-meta mono">--</span>
+        </div>
+        <div id="rs-traffic-bar" class="sci-traffic-bar" title="Passability distribution across zone corridors"></div>
+      </div>
+
+      <!-- 5 Compact Numeric Instrument Readouts -->
+      <div class="sci-kpi-strip">
+        <div class="sci-kpi">
+          <span class="sci-kpi-lbl">Ground Elev (DEM)</span>
+          <strong id="kpi-elev" class="mono">-- m</strong>
+          <small id="kpi-elev-range" class="mono">--</small>
+        </div>
+        <div class="sci-kpi">
+          <span class="sci-kpi-lbl">Road Network</span>
+          <strong id="kpi-corridors" class="mono">--</strong>
+          <small id="kpi-lowland" class="mono">--</small>
+        </div>
+        <div class="sci-kpi">
+          <span class="sci-kpi-lbl">Subterranean Drains</span>
+          <strong id="kpi-manholes" class="mono">--</strong>
+          <small id="kpi-blocked" class="mono">--</small>
+        </div>
+        <div class="sci-kpi">
+          <span class="sci-kpi-lbl">Past 7d / Next 24h</span>
+          <strong id="kpi-past-rain" class="mono">-- mm</strong>
+          <small id="kpi-past-peak" class="mono">--</small>
+        </div>
+        <div class="sci-kpi">
+          <span class="sci-kpi-lbl">Peak Depth / Hospitals</span>
+          <strong id="kpi-flooded" class="mono">-- cm</strong>
+          <small id="kpi-hospitals" class="mono">--</small>
+        </div>
+      </div>
+    </section>
+
+    <!-- ROW 1: Physical Cross-Section + Micro-Zone Spatial Scatter -->
+    <section class="sci-grid-2-hero">
+      <article class="sci-panel">
+        <header class="sci-panel-head">
+          <div>
+            <h2>Physical Street-to-Pipe Hydraulic Cross-Section</h2>
+            <span id="cross-section-sub" class="sci-panel-sub mono">Critical Segment: --</span>
+          </div>
+          <span id="cross-section-badge" class="sci-tag mono">Rate-Balance View</span>
+        </header>
+        <div class="sci-canvas-lg">
+          <canvas id="chart-cross-section"></canvas>
+        </div>
+      </article>
+
+      <article class="sci-panel">
+        <header class="sci-panel-head">
+          <div>
+            <h2>Spatial Flood Footprint (Local Metric Grid)</h2>
+            <span id="spatial-sub" class="sci-panel-sub mono">Road Segments • Hospitals • Blocked Drains</span>
+          </div>
+          <div class="sci-legend-inline mono">
+            <span><i class="dot clear"></i>&lt;1.5</span>
+            <span><i class="dot caution"></i>1.5–7</span>
+            <span><i class="dot flood"></i>&gt;7cm</span>
+            <span><i class="dot hosp"></i>+ Hosp</span>
+          </div>
+        </header>
+        <div class="sci-canvas-lg">
+          <canvas id="chart-spatial-map"></canvas>
+        </div>
+      </article>
+    </section>
+
+    <!-- ROW 2: Continuous 48h/7d Meteogram + Synoptic Polar Wind Hodograph -->
+    <section class="sci-grid-meteo">
+      <article class="sci-panel">
+        <header class="sci-panel-head">
+          <div>
+            <h2>Observed Past &amp; Future Meteogram</h2>
+            <span id="meteogram-sub" class="sci-panel-sub mono">24h Observed → NOW → 24h Forecast</span>
+          </div>
+          <div class="sci-seg" role="tablist">
+            <button id="tab-meteo-48h" class="sci-seg-btn active" type="button">48h Continuous</button>
+            <button id="tab-meteo-7d" class="sci-seg-btn" type="button">7d Daily + 48h</button>
+          </div>
+        </header>
+        <div class="sci-canvas-md">
+          <canvas id="chart-meteogram"></canvas>
+        </div>
+      </article>
+
+      <article class="sci-panel">
+        <header class="sci-panel-head">
+          <div>
+            <h2>Synoptic Steering Wind &amp; Cloud Deck</h2>
+            <span id="wind-sub" class="sci-panel-sub mono">80m • 850 hPa • 500 hPa • Fused AMV</span>
+          </div>
+          <span id="wind-badge" class="sci-tag mono">-- m/s</span>
+        </header>
+        <div class="sci-canvas-md">
+          <canvas id="chart-wind-hodograph"></canvas>
+        </div>
+      </article>
+    </section>
+
+    <!-- ROW 3: Interactive 2D Regime Phase Diagram + 0–180m Progression & DEM Bands -->
+    <section class="sci-grid-2">
+      <article class="sci-panel">
+        <header class="sci-panel-head">
+          <div>
+            <h2>Flood Regime Phase Diagram (Click to Set Operating Point)</h2>
+            <span class="sci-panel-sub mono">Rainfall Intensity (0–150 mm/hr) × Silt Load (0–90%)</span>
+          </div>
+          <span id="phase-op-badge" class="sci-tag mono">-- cm mean</span>
+        </header>
+        <div class="sci-canvas-md">
+          <canvas id="chart-phase-diagram"></canvas>
+        </div>
+      </article>
+
+      <article class="sci-panel">
+        <header class="sci-panel-head">
+          <div>
+            <h2>0–180m Flood Evolution &amp; DEM Elevation Bands</h2>
+            <span class="sci-panel-sub mono">Scenario Accumulation vs. Live Forecast Horizon</span>
+          </div>
+          <span class="sci-tag mono">0–180m</span>
+        </header>
+        <div class="sci-canvas-sm">
+          <canvas id="chart-nowcast-curve"></canvas>
+        </div>
+        <div id="elevation-band-bars" class="sci-band-bars"></div>
+      </article>
+    </section>
+
+    <!-- ROW 4: Interactive Equation Inspector + Action Directives -->
+    <section class="sci-grid-bottom">
+      <article class="sci-panel">
+        <header class="sci-panel-head">
+          <div>
+            <h2>Coupled Physics Equations (Live Substituted Values)</h2>
+          </div>
+          <div class="sci-seg">
+            <button class="sci-seg-btn eq-tab active" data-eq="hydro" type="button">01 Hydrology</button>
+            <button class="sci-seg-btn eq-tab" data-eq="advect" type="button">02 Advection</button>
+            <button class="sci-seg-btn eq-tab" data-eq="astar" type="button">03 A* Graph</button>
+            <button class="sci-seg-btn eq-tab" data-eq="spatial" type="button">04 KDTree</button>
+          </div>
+        </header>
+        <div id="eq-inspector-body" class="sci-eq-inspector mono"></div>
+      </article>
+
+      <article class="sci-panel">
+        <header class="sci-panel-head">
+          <div>
+            <h2>Priority Engineering Directives</h2>
+            <span class="sci-panel-sub mono">Auto-calibrated from local drains, terrain &amp; depth</span>
+          </div>
+        </header>
+        <div id="suggestions-list" class="sci-actions-list"></div>
+      </article>
+    </section>
+  </main>
+
+  <script src="/research.js?v=20261222d"></script>
+</body>
+</html>

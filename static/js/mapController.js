@@ -1,8 +1,9 @@
 export class MapController {
-  constructor({ spatialMode = 'citizen', onRoadInspect, onManholeSelect, onContextAction, onDataReady, onCountsUpdate, onNearbyUpdate }) {
+  constructor({ spatialMode = 'citizen', onRoadInspect, onManholeSelect, onProblemPinSelect, onContextAction, onDataReady, onCountsUpdate, onNearbyUpdate }) {
     this.spatialMode = spatialMode === 'municipal' ? 'municipal' : 'citizen';
     this.onRoadInspect = onRoadInspect;
     this.onManholeSelect = onManholeSelect;
+    this.onProblemPinSelect = onProblemPinSelect;
     this.onContextAction = onContextAction;
     this.onDataReady = onDataReady;
     this.onCountsUpdate = onCountsUpdate;
@@ -44,13 +45,42 @@ export class MapController {
     new RelocateControl().addTo(this.map);
     L.control.zoom({ position: 'bottomright' }).addTo(this.map);
 
+    const ZoomScaleControl = L.Control.extend({
+      options: { position: 'bottomright' },
+      onAdd: map => {
+        const wrap = L.DomUtil.create('div', 'leaflet-control ff-zoom-scale-control');
+        const lbl = L.DomUtil.create('span', 'ff-zoom-lbl mono', wrap);
+        const slider = L.DomUtil.create('input', 'ff-zoom-slider', wrap);
+        slider.type = 'range';
+        slider.min = String(map.getMinZoom());
+        slider.max = String(map.getMaxZoom());
+        slider.step = '1';
+        slider.title = 'Drag to adjust map zoom';
+        slider.setAttribute('aria-label', 'Map Zoom Scale');
+        const sync = () => {
+          const z = Math.round(map.getZoom());
+          lbl.textContent = `Z${z}`;
+          slider.value = String(z);
+        };
+        sync();
+        L.DomEvent.disableClickPropagation(wrap);
+        L.DomEvent.on(slider, 'input', () => map.setZoom(Number(slider.value)));
+        map.on('zoomend', sync);
+        return wrap;
+      },
+    });
+    new ZoomScaleControl().addTo(this.map);
+    L.control.scale({ metric: true, imperial: false, maxWidth: 110, position: 'bottomright' }).addTo(this.map);
+
     // Layer Groups (all vectors automatically share the map's single Canvas renderer)
     this.cloudLayer = window.FloodForgeCloudLayer ? new window.FloodForgeCloudLayer() : null;
     this.layers = {
       roads: L.featureGroup().addTo(this.map),
       manholes: L.layerGroup().addTo(this.map),
+      cityProblems: L.layerGroup().addTo(this.map),
       nowcast: this.cloudLayer ? L.layerGroup([this.cloudLayer]).addTo(this.map) : L.layerGroup().addTo(this.map),
       hospitals: L.layerGroup().addTo(this.map),
+      wards: L.layerGroup(),
       dem: L.layerGroup(),
       routing: L.featureGroup().addTo(this.map),
       corridor: L.layerGroup().addTo(this.map),
@@ -74,6 +104,8 @@ export class MapController {
     this.selectedRoadLayer = null;
     this.hospitals = [];
     this.blockedManholes = [];
+    this.resolvedManholes = [];
+    this.problemFilter = 'all';
     this.totalManholes = 223275;
 
     this.userLocation = { lat: 13.0418, lon: 80.2341, label: 'T. Nagar' };
@@ -201,7 +233,7 @@ export class MapController {
           this.setUserLocation(latitude, longitude, 'My GPS Location', true);
         }
       },
-      () => {},
+      () => { },
       { enableHighAccuracy: false, timeout: 4500, maximumAge: 60000 }
     );
   }
@@ -429,15 +461,11 @@ export class MapController {
 
     manholes.forEach(mh => {
       if (mh.status === 'BLOCKED') {
-        const bm = L.marker([mh.lat, mh.lon], {
-          icon: L.divIcon({ className: 'manhole-icon mh-blocked', iconSize: [14, 14], iconAnchor: [7, 7] }),
-          zIndexOffset: 500,
-        }).bindTooltip(`Blocked Drain Reported (${mh.street || 'Nearby Street'})`, { direction: 'top' });
-        bm.on('click', e => {
-          L.DomEvent.stopPropagation(e);
-          if (this.onManholeSelect) this.onManholeSelect(mh);
-        });
-        grp.addLayer(bm);
+        // City-wide blocked problems are rendered across the entire city by renderCityBlockedProblems()
+        if (!this.blockedManholes.some(b => b.id === mh.id)) {
+          this.blockedManholes.push(mh);
+          this.renderCityBlockedProblems();
+        }
         return;
       }
 
@@ -552,6 +580,9 @@ export class MapController {
       if (key === 'roads') {
         this.updateRoadZoomLod();
       }
+      if (key === 'wards') {
+        this.loadWardBoundaries();
+      }
       if (key === 'dem' && grp.getLayers().length === 0) this.buildDemHeatmap();
     } else {
       if (key === 'nowcast') {
@@ -579,7 +610,7 @@ export class MapController {
             this.flyToAndPulse(latitude, longitude, 14);
           }
         },
-        () => {},
+        () => { },
         { enableHighAccuracy: false, timeout: 4000, maximumAge: 60000 }
       );
     }
@@ -624,7 +655,7 @@ export class MapController {
       radius_m: '2200',
       max_local: '1600',
       include_flooded: '1',
-      max_flooded: '350',
+      max_flooded: '1200',
     });
     return this._streamRoadsFromUrl(`/api/roads/nearby?${qs.toString()}`, true);
   }
@@ -931,12 +962,12 @@ export class MapController {
 
     if (depthCM > 7.0) {
       return inFocus
-        ? { color: '#EF4444', weight: 3.4, opacity: 0.90 }
-        : { color: '#EF4444', weight: 2.2, opacity: 0.25 };
+        ? { color: '#EF4444', weight: 3.4, opacity: 0.92 }
+        : { color: '#EF4444', weight: 2.8, opacity: 0.80 };
     }
     return inFocus
       ? { color: '#F59E0B', weight: 2.6, opacity: 0.84 }
-      : { color: '#F59E0B', weight: 1.5, opacity: 0.02 };
+      : { color: '#F59E0B', weight: 2.0, opacity: 0.48 };
   }
 
   setStreetViewMode(enabled) {
@@ -980,6 +1011,9 @@ export class MapController {
       const data = await res.json();
       const depthsMap = data?.depths || {};
       const hotspots = [];
+      if (this.map.hasLayer(this.layers.wards)) {
+        this.refreshWardSummary();
+      }
       for (let i = 0; i < this.roadSubLayers.length; i++) {
         const { feat, layer } = this.roadSubLayers[i];
         const fid = Number.isInteger(feat._ffFid) ? feat._ffFid : i;
@@ -1126,13 +1160,206 @@ export class MapController {
     }
   }
 
+  setProblemFilter(filterKey) {
+    this.problemFilter = filterKey || 'all';
+    this.renderCityBlockedProblems();
+  }
+
+  renderCityBlockedProblems() {
+    const grp = this.layers.cityProblems;
+    if (!grp) return;
+    grp.clearLayers();
+    const flt = this.problemFilter || 'all';
+    const isResolvedMode = flt === 'resolved';
+    const rawList = isResolvedMode ? (this.resolvedManholes || []) : (this.blockedManholes || []);
+
+    const items = rawList.filter(mh => {
+      if (isResolvedMode) return true;
+      const notes = String(mh.report_notes || mh.notes || '').toLowerCase();
+      const confs = Number(mh.confirmations || 1);
+      const isVerified = Boolean(mh.verified || mh.community_status === 'COMMUNITY_VERIFIED' || confs >= 3);
+      if (flt === 'verified') return isVerified;
+      if (flt === 'waterlogging') return /waterlog|flood|puddle|overflow|backflow/.test(notes);
+      if (flt === 'choked') {
+        const onlyWater = /waterlog|puddle/.test(notes) && !/choke|drain|manhole|silt|open|damage|block/.test(notes);
+        return !onlyWater;
+      }
+      return true;
+    });
+
+    items.forEach(mh => {
+      if (!Number.isFinite(Number(mh.lat)) || !Number.isFinite(Number(mh.lon))) return;
+      const confs = Number(mh.confirmations || 1);
+      const isVerified = Boolean(mh.verified || mh.community_status === 'COMMUNITY_VERIFIED' || confs >= 3);
+      const cls = isResolvedMode
+        ? 'manhole-icon mh-resolved'
+        : (isVerified ? 'manhole-icon mh-verified' : 'manhole-icon mh-blocked');
+      const sz = isVerified ? [18, 18] : [14, 14];
+      const anc = isVerified ? [9, 9] : [7, 7];
+
+      const bm = L.marker([mh.lat, mh.lon], {
+        icon: L.divIcon({
+          className: cls,
+          iconSize: sz,
+          iconAnchor: anc,
+          html: isVerified && !isResolvedMode ? '✓' : (isResolvedMode ? '✔' : ''),
+        }),
+        zIndexOffset: isVerified ? 620 : 560,
+      }).bindTooltip(
+        `${isResolvedMode ? '✅ Cleared' : (isVerified ? '✓ Community Verified' : '⚠ Reported Issue')} · ${mh.street || mh.id}`,
+        { direction: 'top' }
+      );
+
+      bm.on('click', e => {
+        L.DomEvent.stopPropagation(e);
+        if (window.innerWidth <= 768 && this.spatialMode === 'citizen' && this.onProblemPinSelect) {
+          this.onProblemPinSelect(mh, { isResolved: isResolvedMode });
+          return;
+        }
+        const statusBadge = isResolvedMode
+          ? `<span class="pin-pop-badge resolved">✅ RESOLVED</span>`
+          : (isVerified
+            ? `<span class="pin-pop-badge verified">✓ COMMUNITY VERIFIED (${confs})</span>`
+            : `<span class="pin-pop-badge pending">PENDING (${confs}/3)</span>`);
+        const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const notesTxt = esc(mh.report_notes || mh.notes || mh.resolution_notes || 'Stormwater issue reported');
+        const repCount = Number(mh.total_complaints || 1);
+        const lastRaised = esc(mh.last_reported_at || mh.last_reported || 'Recent');
+        const avgFix = mh.avg_resolution_hours != null ? `${mh.avg_resolution_hours} hrs` : 'Pending';
+        const letterBtn = isVerified && !isResolvedMode
+          ? `<button type="button" class="pin-pop-btn pin-pop-letter" data-gcc-letter="${esc(mh.id)}">📄 Draft GCC Letter</button>`
+          : '';
+        const actionsHtml = isResolvedMode
+          ? `<div class="pin-pop-meta">${esc(mh.resolved_at || '')}</div>`
+          : `
+            <div class="pin-pop-actions">
+              <button type="button" class="pin-pop-btn pin-pop-confirm" data-confirm-mh="${esc(mh.id)}">👍 I See This Too (${confs})</button>
+              ${letterBtn}
+              <button type="button" class="pin-pop-btn pin-pop-proof" data-report-mh="${esc(mh.id)}">📸 Add Proof</button>
+            </div>
+          `;
+        const histElId = `pop-hist-${String(mh.id).replace(/[^A-Za-z0-9_-]/g, '')}`;
+        const html = `
+          <div class="pin-pop-card">
+            <div class="pin-pop-head">
+              <strong>${esc(mh.id)}</strong>
+              ${statusBadge}
+            </div>
+            <div class="pin-pop-street">${esc(mh.street || 'Chennai Corridor')}</div>
+            <div class="pin-pop-notes">${notesTxt}</div>
+            <div class="pin-history-summary" id="${histElId}-sum">
+              <span>Reported <b>${repCount}</b> time${repCount === 1 ? '' : 's'}</span> ·
+              <span>Last raised: <b>${lastRaised}</b></span> ·
+              <span>Avg fix time: <b>${avgFix}</b></span>
+            </div>
+            <details class="pin-history-details">
+              <summary>Complaint History Timeline</summary>
+              <div class="pin-history-list" id="${histElId}-list">Loading history...</div>
+            </details>
+            ${actionsHtml}
+          </div>
+        `;
+        bm.bindPopup(html, { maxWidth: 295 }).openPopup();
+
+        fetch(`/api/manholes/${encodeURIComponent(mh.id)}/history`)
+          .then(r => (r.ok ? r.json() : null))
+          .then(h => {
+            if (!h) return;
+            const sumEl = document.getElementById(`${histElId}-sum`);
+            const listEl = document.getElementById(`${histElId}-list`);
+            if (sumEl) {
+              const tc = Number(h.total_complaints || 0);
+              const lr = esc(h.last_reported_at || 'N/A');
+              const af = h.avg_resolution_hours != null ? `${h.avg_resolution_hours} hrs` : 'Pending';
+              sumEl.innerHTML = `<span>Reported <b>${tc}</b> time${tc === 1 ? '' : 's'}</span> · <span>Last raised: <b>${lr}</b></span> · <span>Avg fix time: <b>${af}</b></span>`;
+            }
+            if (listEl) {
+              const evs = h.history || [];
+              listEl.innerHTML = evs.length
+                ? evs.slice().reverse().slice(0, 8).map(ev =>
+                  `<div class="pin-hist-ev"><b>${esc(ev.event_type)}</b> · ${esc(ev.timestamp)}${ev.notes ? `<br><span>${esc(ev.notes)}</span>` : ''}</div>`
+                ).join('')
+                : '<span>No past events logged.</span>';
+            }
+          })
+          .catch(() => { });
+      });
+      grp.addLayer(bm);
+    });
+  }
+
+  async refreshWardSummary() {
+    try {
+      const res = await fetch('/api/wards/summary');
+      if (!res.ok) return;
+      const data = await res.json();
+      this.wardSummaryMap = data?.wards || {};
+    } catch {
+      /* ignore non-fatal summary error */
+    }
+  }
+
+  async loadWardBoundaries() {
+    const grp = this.layers.wards;
+    if (!grp) return;
+    if (this._wardsLoaded) {
+      await this.refreshWardSummary();
+      return;
+    }
+    this._wardsLoaded = true;
+    const baseStyle = { color: '#475569', weight: 1, dashArray: '4 4', fillColor: '#64748B', fillOpacity: 0.04 };
+    try {
+      const [wRes] = await Promise.all([fetch('/api/wards'), this.refreshWardSummary()]);
+      if (!wRes.ok) return;
+      const geo = await wRes.json();
+      grp.clearLayers();
+      const wardLayer = L.geoJSON(geo, {
+        style: () => baseStyle,
+        onEachFeature: (feat, lyr) => {
+          lyr.on('click', async e => {
+            L.DomEvent.stopPropagation(e);
+            if (this._selectedWardLayer && this._selectedWardLayer !== lyr) {
+              this._selectedWardLayer.setStyle(baseStyle);
+            }
+            this._selectedWardLayer = lyr;
+            lyr.setStyle({ color: '#1D4ED8', weight: 2.2, dashArray: '', fillColor: '#3B82F6', fillOpacity: 0.14 });
+            if (!this.wardSummaryMap || !Object.keys(this.wardSummaryMap).length) {
+              await this.refreshWardSummary();
+            }
+            const p = feat.properties || {};
+            const s = (this.wardSummaryMap && this.wardSummaryMap[String(p.ward_id)]) || {};
+            const html = `
+              <div class="map-popup">
+                <strong>Ward #${p.ward_id} — ${p.zone_name || 'Chennai'}</strong><br>
+                <span>Avg Depth: <b>${s.avg_depth_cm ?? 0} cm</b> (Max ${s.max_depth_cm ?? 0} cm)</span><br>
+                <span>Flooded Streets: <b>${s.flooded_roads ?? 0}</b> / ${s.road_count ?? 0}</span><br>
+                <span>Open Blocked Drains: <b>${s.blocked_manholes ?? 0}</b></span>
+              </div>
+            `;
+            lyr.bindPopup(html).openPopup(e.latlng);
+          });
+        },
+      });
+      grp.addLayer(wardLayer);
+      wardLayer.bringToBack();
+    } catch (err) {
+      this._wardsLoaded = false;
+      console.error('Ward boundaries error:', err);
+    }
+  }
+
   async loadAdminOverlays() {
     try {
       const ovRes = await fetch('/api/admin/overview', { priority: 'low' });
       const ovData = await ovRes.json();
 
       this.blockedManholes = ovData.manholes?.blocked_manholes || [];
+      this.resolvedManholes = ovData.manholes?.resolved_audits || [];
       this.totalManholes = ovData.manholes?.total_active_manholes || 223275;
+
+      if (this.spatialMode === 'citizen') {
+        this.renderCityBlockedProblems();
+      }
 
       this.emitCounts();
       if (this.onDataReady) this.onDataReady('overview', ovData);

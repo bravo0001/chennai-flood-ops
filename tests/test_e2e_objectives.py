@@ -617,12 +617,15 @@ def test_frontend_routes_and_ui_contracts():
     assert 'id="citizen-auth-modal"' in citizen_html
     assert 'id="btn-demo-citizen-login"' in citizen_html
     assert 'id="btn-rewards-wallet"' in citizen_html
-    assert 'id="civic-reward-modal"' in citizen_html
-    assert 'id="btn-tab-store"' in citizen_html
-    assert 'id="btn-tab-vouchers"' in citizen_html
-    assert 'id="wallet-vouchers-list"' in citizen_html
-    assert 'id="wallet-partners-list"' in citizen_html
-    assert 'id="wallet-ledger-list"' in citizen_html
+    rewards_html = Path("static/rewards.html").read_text(encoding="utf-8")
+    for rw_id in (
+        'id="rw-tab-store"',
+        'id="rw-tab-coupons"',
+        'id="rw-deals-grid"',
+        'id="rw-tickets-grid"',
+        'id="rw-ledger-list"',
+    ):
+        assert rw_id in rewards_html, f"Missing dedicated /rewards storefront element {rw_id}"
     for audit_id in (
         'id="street-card"',
         'id="disp-name"',
@@ -674,3 +677,174 @@ def test_frontend_routes_and_ui_contracts():
     assert "156543.03392" in cloud_js
     assert "(15.5 - zoom) / 2.0" in cloud_js
     assert "altitudeAlpha <= 0.15" in cloud_js
+
+
+def test_community_backing_activity_and_privacy():
+    """Verify community upvotes ('I See This Too'), duplicate guard, activity/reject/delete & photo privacy hook."""
+    from services.photo_privacy import scrub_photo_privacy
+
+    assert scrub_photo_privacy(b"") == b""
+    assert isinstance(scrub_photo_privacy(b"not-an-image"), bytes)
+
+    sample = flood_app.manhole_mgr.query_viewport(13.035, 80.228, 13.048, 80.240, zoom=16, limit=50)
+    clean_mhs = [m for m in sample.get("manholes", []) if m.get("status") == "CLEAN"]
+    assert clean_mhs, "Expected clean manhole in T. Nagar for community test"
+    mh_id = clean_mhs[0]["id"]
+    mh_lat, mh_lon = clean_mhs[0]["lat"], clean_mhs[0]["lon"]
+
+    # Save & restore incident/reward state + clean test proof file
+    inc_path = Path("manhole_incidents.json")
+    inc_snap = inc_path.read_bytes() if inc_path.exists() else None
+    rewards_path = Path(flood_app.rewards_store.store_path)
+    rewards_snap = rewards_path.read_bytes() if rewards_path.exists() else None
+    flood_app.manhole_mgr.incidents.pop(mh_id, None)
+    flood_app.manhole_mgr._blocked_ids.discard(mh_id)
+    proof_url = ""
+    try:
+        proof_b64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+        # User A submits report (50m geofence passes via demo_override)
+        r_a = client.post(
+            "/api/manhole/report",
+            json={
+                "id": mh_id,
+                "notes": "[Blocked Drain] Silt accumulation",
+                "citizen_id": "CIT-USER-A",
+                "citizen_name": "User A",
+                "proof_image_base64": proof_b64,
+                "reporter_lat": mh_lat,
+                "reporter_lon": mh_lon,
+                "capture_mode": "live_camera",
+                "demo_override": True,
+            },
+        )
+        assert r_a.status_code == 200
+        d_a = r_a.json()
+        proof_url = d_a.get("before_photo_url", "")
+        assert d_a["community_status"] == "PENDING"
+        assert d_a["confirmations"] == 1
+
+        # Duplicate vote by User A must be blocked (409)
+        dup = client.post(f"/api/manhole/{mh_id}/confirm", json={"citizen_id": "CIT-USER-A", "citizen_name": "User A"})
+        assert dup.status_code == 409
+        assert dup.json()["code"] == "ALREADY_CONFIRMED"
+
+        # User B confirms -> 2/3 PENDING
+        c_b = client.post(f"/api/manhole/{mh_id}/confirm", json={"citizen_id": "CIT-USER-B", "citizen_name": "User B"})
+        assert c_b.status_code == 200
+        assert c_b.json()["confirmations"] == 2
+        assert c_b.json()["community_status"] == "PENDING"
+
+        # Duplicate vote by User B must be blocked (409)
+        dup_b = client.post(f"/api/manhole/{mh_id}/confirm", json={"citizen_id": "CIT-USER-B", "citizen_name": "User B"})
+        assert dup_b.status_code == 409
+
+        # User C confirms -> 3/3 upgrades to COMMUNITY_VERIFIED
+        c_c = client.post(f"/api/manhole/{mh_id}/confirm", json={"citizen_id": "CIT-USER-C", "citizen_name": "User C"})
+        assert c_c.status_code == 200
+        c_c_json = c_c.json()
+        assert c_c_json["confirmations"] == 3
+        assert c_c_json["community_status"] == "COMMUNITY_VERIFIED"
+        assert c_c_json["verified"] is True
+
+        # Non-owner cannot delete; verified cannot be deleted; owner can delete PENDING/REJECTED after reject
+        del_non_owner = client.delete(f"/api/manhole/{mh_id}", params={"citizen_id": "CIT-USER-B"})
+        assert del_non_owner.status_code == 403
+
+        rej = client.post(f"/api/admin/manholes/{mh_id}/reject", json={"reason": "Photo unclear"})
+        assert rej.status_code == 200
+        assert rej.json()["community_status"] == "REJECTED"
+
+        act = client.get("/api/citizen/activity", params={"citizen_id": "CIT-USER-A"})
+        assert act.status_code == 200
+        match = [it for it in act.json()["activities"] if it["id"] == mh_id]
+        assert match and match[0]["status"] == "REJECTED" and match[0]["rejection_reason"] == "Photo unclear"
+
+        del_owner = client.delete(f"/api/manhole/{mh_id}", params={"citizen_id": "CIT-USER-A"})
+        assert del_owner.status_code == 200
+    finally:
+        if proof_url.startswith("/uploads/proofs/"):
+            p = Path("static") / proof_url.lstrip("/")
+            if p.exists():
+                p.unlink()
+        if inc_snap is not None:
+            inc_path.write_bytes(inc_snap)
+            flood_app.manhole_mgr.load_incidents()
+            flood_app._sync_choked_manholes_and_recalibrate()
+        if rewards_snap is not None:
+            rewards_path.write_bytes(rewards_snap)
+            flood_app.rewards_store._load_or_seed()
+
+
+def test_manhole_complaint_history_and_resolution_avg():
+    """Verify full per-manhole complaint history preservation across multiple report->resolve cycles."""
+    sample = flood_app.manhole_mgr.query_viewport(13.035, 80.228, 13.048, 80.240, zoom=16, limit=50)
+    clean_mhs = [m for m in sample.get("manholes", []) if m.get("status") == "CLEAN"]
+    assert clean_mhs
+    mh_id = clean_mhs[0]["id"]
+    mh_lat, mh_lon = clean_mhs[0]["lat"], clean_mhs[0]["lon"]
+
+    inc_path = Path("manhole_incidents.json")
+    inc_snap = inc_path.read_bytes() if inc_path.exists() else None
+    rewards_path = Path(flood_app.rewards_store.store_path)
+    rewards_snap = rewards_path.read_bytes() if rewards_path.exists() else None
+    flood_app.manhole_mgr.incidents.pop(mh_id, None)
+    flood_app.manhole_mgr._blocked_ids.discard(mh_id)
+
+    try:
+        # Cycle 1: Report -> Confirm -> Resolve
+        r1 = client.post(
+            "/api/manhole/report",
+            json={
+                "id": mh_id,
+                "notes": "Cycle 1 blockage",
+                "citizen_id": "CIT-HIST-1",
+                "citizen_name": "Hist One",
+                "reporter_lat": mh_lat,
+                "reporter_lon": mh_lon,
+                "demo_override": True,
+            },
+        )
+        assert r1.status_code == 200
+        client.post(f"/api/manhole/{mh_id}/confirm", json={"citizen_id": "CIT-HIST-2", "citizen_name": "Hist Two"})
+        client.post(f"/api/manhole/{mh_id}/confirm", json={"citizen_id": "CIT-HIST-3", "citizen_name": "Hist Three"})
+        res1 = client.post(
+            "/api/manhole/resolve",
+            json={"id": mh_id, "notes": "Desilted cycle 1", "demo_override": True},
+        )
+        assert res1.status_code == 200
+
+        # Cycle 2: Re-report same manhole without losing Cycle 1 history
+        r2 = client.post(
+            "/api/manhole/report",
+            json={
+                "id": mh_id,
+                "notes": "Cycle 2 blockage",
+                "citizen_id": "CIT-HIST-2",
+                "citizen_name": "Hist Two",
+                "reporter_lat": mh_lat,
+                "reporter_lon": mh_lon,
+                "demo_override": True,
+            },
+        )
+        assert r2.status_code == 200
+
+        hist_resp = client.get(f"/api/manholes/{mh_id}/history")
+        assert hist_resp.status_code == 200
+        h = hist_resp.json()
+        assert h["id"] == mh_id
+        assert h["total_complaints"] == 2
+        assert h["last_reported_at"]
+        assert h["avg_resolution_hours"] is not None and h["avg_resolution_hours"] >= 0.0
+        event_types = [ev["event_type"] for ev in h["history"]]
+        assert event_types.count("REPORTED") == 2
+        assert "CONFIRMED" in event_types
+        assert "COMMUNITY_VERIFIED" in event_types
+        assert "RESOLVED" in event_types
+    finally:
+        if inc_snap is not None:
+            inc_path.write_bytes(inc_snap)
+            flood_app.manhole_mgr.load_incidents()
+            flood_app._sync_choked_manholes_and_recalibrate()
+        if rewards_snap is not None:
+            rewards_path.write_bytes(rewards_snap)
+            flood_app.rewards_store._load_or_seed()

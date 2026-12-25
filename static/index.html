@@ -3,8 +3,15 @@
 
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport"
+    content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#1D4ED8" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="FloodForge" />
   <title>FloodForge — Citizen Safe Map &amp; Travel Alerts</title>
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="apple-touch-icon" href="/static/img/icon-192.png" />
   <link rel="icon" type="image/png" href="/img/floodforge-logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -15,65 +22,8 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.css" />
-  <link rel="stylesheet" href="/style.css?v=20261222a" />
-  <style>
-    .ff-boot-splash{position:fixed;inset:0;z-index:12000;display:flex;align-items:center;justify-content:center;overflow:hidden;background:radial-gradient(circle at 20% 18%,#E0F2FE 0%,#EFF6FF 34%,#F8FAFC 68%,#F1F5F9 100%);will-change:opacity;transition:opacity .52s cubic-bezier(.22,1,.36,1);font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif}
-    .ff-boot-splash.ff-boot-done{opacity:0;pointer-events:none}
-    .ff-boot-splash.ff-boot-done .ff-boot-card{animation:ffCardZoomOut .52s cubic-bezier(.22,1,.36,1) forwards}
-    .ff-boot-splash.ff-boot-done .ff-boot-ring,.ff-boot-splash.ff-boot-done .ff-boot-sweep,.ff-boot-splash.ff-boot-done .ff-boot-stage-svg,.ff-boot-splash.ff-boot-done .ff-boot-bar::after,.ff-boot-splash.ff-boot-done .ff-boot-cloud,.ff-boot-splash.ff-boot-done .ff-boot-logo{animation-play-state:paused}
-    .ff-boot-splash[hidden]{display:none!important}
-    .ff-boot-grid{position:absolute;inset:0;background-image:linear-gradient(to right,rgba(148,163,184,.09) 1px,transparent 1px),linear-gradient(to bottom,rgba(148,163,184,.09) 1px,transparent 1px);background-size:40px 40px;pointer-events:none}
-    .ff-boot-topo{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:.75}
-    .ff-boot-topo path{fill:none;stroke:rgba(29,78,216,.11);stroke-width:1.4;stroke-dasharray:1200;stroke-dashoffset:1200;animation:ffTopoDraw 2.2s cubic-bezier(.22,1,.36,1) forwards}
-    .ff-boot-topo path:nth-child(2){stroke:rgba(2,132,199,.12);animation-delay:.12s}
-    .ff-boot-topo path:nth-child(3){stroke:rgba(16,185,129,.12);animation-delay:.24s}
-    .ff-boot-cloud{position:absolute;border-radius:999px;background:radial-gradient(closest-side,rgba(255,255,255,.78),rgba(226,232,240,.22) 65%,transparent 100%);pointer-events:none;will-change:transform;animation:ffCloudDrift 14s ease-in-out infinite alternate}
-    .ff-boot-cloud.c1{width:300px;height:110px;top:11%;left:7%}
-    .ff-boot-cloud.c2{width:340px;height:120px;bottom:13%;right:6%;animation-duration:18s;animation-direction:alternate-reverse}
-    .ff-boot-card{position:relative;width:min(450px,91vw);background:#FFFFFF;border:1px solid #E2E8F0;border-radius:22px;padding:26px 28px 22px;box-shadow:0 22px 54px rgba(15,23,42,.10),0 2px 10px rgba(29,78,216,.06);text-align:center;transform-origin:center center;will-change:transform,opacity;animation:ffCardIn .42s cubic-bezier(.22,1,.36,1) both}
-    .ff-boot-brand-row{display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:14px}
-    .ff-boot-emblem{position:relative;width:62px;height:62px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
-    .ff-boot-ring{position:absolute;inset:0;border-radius:50%;border:1.5px solid rgba(29,78,216,.28);animation:ffPulseRing 2.2s cubic-bezier(.16,1,.3,1) infinite}
-    .ff-boot-ring.r2{animation-delay:1.1s;border-color:rgba(2,132,199,.24)}
-    .ff-boot-sweep{position:absolute;inset:4px;border-radius:50%;background:conic-gradient(from 0deg,rgba(29,78,216,.22) 0deg,rgba(2,132,199,0) 75deg,transparent 360deg);animation:ffSpin 2.5s linear infinite}
-    .ff-boot-logo{position:relative;z-index:2;width:44px;height:44px;border-radius:12px;object-fit:cover;box-shadow:0 5px 14px rgba(29,78,216,.24),0 0 0 2.5px #FFF;animation:ffLogoZoom 1.9s ease-in-out infinite}
-    .ff-boot-title-wrap{text-align:left}
-    .ff-boot-title{margin:0;font-size:21px;font-weight:800;color:#0F172A;letter-spacing:-.025em;line-height:1.1}
-    .ff-boot-sub{margin:3px 0 0;font-size:12px;color:#64748B;font-weight:500}
-    .ff-boot-stage-box{position:relative;margin:0 auto 16px;border-radius:14px;background:linear-gradient(180deg,#F8FAFC 0%,#F1F5F9 100%);border:1px solid #E2E8F0;padding:10px 12px 8px;overflow:hidden}
-    .ff-boot-stage-svg{display:block;width:100%;height:86px;overflow:visible;transform-origin:center center;animation:ffStageZoom 2.8s ease-in-out infinite}
-    .ff-flood-zone{fill:rgba(239,68,68,.16);stroke:rgba(239,68,68,.45);stroke-width:1.2;transform-origin:152px 47px;animation:ffFloodPulse 1.9s ease-in-out infinite}
-    .ff-blocked-line{fill:none;stroke:#EF4444;stroke-width:2.2;stroke-dasharray:4 4;opacity:.7}
-    .ff-safe-route{fill:none;stroke:url(#ffRouteGrad);stroke-width:3.4;stroke-linecap:round;stroke-dasharray:320;stroke-dashoffset:320;animation:ffDrawRoute 1.5s cubic-bezier(.22,1,.36,1) .15s forwards}
-    .ff-route-beacon{fill:#1D4ED8;stroke:#FFF;stroke-width:2;offset-path:path('M 26,64 C 68,64 88,18 152,18 C 216,18 238,54 294,40');offset-distance:0%;animation:ffGlide 1.65s cubic-bezier(.4,0,.2,1) .25s infinite}
-    .ff-hosp-pin{fill:#047857;stroke:#FFF;stroke-width:1.8}
-    .ff-hosp-text{font-family:'Inter',sans-serif;font-size:9px;font-weight:800;fill:#FFF;text-anchor:middle}
-    .ff-stage-caption{display:flex;justify-content:space-between;font-size:10px;font-weight:600;color:#64748B;margin-top:4px}
-    .ff-stage-caption .ok{color:#047857}
-    .ff-stage-caption .warn{color:#B91C1C}
-    .ff-boot-steps{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:14px}
-    .ff-boot-step{padding:5px 6px;border-radius:8px;background:#F8FAFC;border:1px solid #E2E8F0;font-size:10px;font-weight:600;color:#64748B;transition:all .22s ease}
-    .ff-boot-step.is-active{background:#EFF6FF;border-color:#93C5FD;color:#1D4ED8}
-    .ff-boot-step.is-done{background:#ECFDF5;border-color:#A7F3D0;color:#047857}
-    .ff-boot-track{position:relative;width:100%;height:7px;background:#E2E8F0;border-radius:999px;overflow:hidden}
-    .ff-boot-bar{position:relative;height:100%;width:16%;background:linear-gradient(90deg,#1D4ED8,#0284C7,#10B981);border-radius:999px;transition:width .28s cubic-bezier(.22,1,.36,1);overflow:hidden}
-    .ff-boot-bar::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent);transform:translateX(-100%);animation:ffShimmer 1.3s ease-in-out infinite}
-    .ff-boot-meta{display:flex;justify-content:space-between;align-items:center;margin-top:9px;font-size:11.5px;color:#475569;gap:10px}
-    .ff-boot-pct{font-family:'JetBrains Mono',monospace;font-weight:700;color:#1D4ED8;font-variant-numeric:tabular-nums}
-    @keyframes ffCardIn{0%{opacity:0;transform:scale(.88)}65%{opacity:1;transform:scale(1.018)}100%{opacity:1;transform:scale(1)}}
-    @keyframes ffCardZoomOut{0%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1.65)}}
-    @keyframes ffLogoZoom{0%,100%{transform:scale(.93)}50%{transform:scale(1.08)}}
-    @keyframes ffStageZoom{0%,100%{transform:scale(.96)}50%{transform:scale(1.06)}}
-    @keyframes ffPulseRing{0%{transform:scale(.62);opacity:.85}100%{transform:scale(1.28);opacity:0}}
-    @keyframes ffSpin{to{transform:rotate(360deg)}}
-    @keyframes ffShimmer{to{transform:translateX(120%)}}
-    @keyframes ffTopoDraw{to{stroke-dashoffset:0}}
-    @keyframes ffCloudDrift{from{transform:translate3d(-14px,0,0)}to{transform:translate3d(20px,-8px,0)}}
-    @keyframes ffFloodPulse{0%,100%{transform:scale(1);opacity:.78}50%{transform:scale(1.12);opacity:1}}
-    @keyframes ffDrawRoute{to{stroke-dashoffset:0}}
-    @keyframes ffGlide{0%{offset-distance:0%;opacity:0}12%{opacity:1}88%{opacity:1}100%{offset-distance:100%;opacity:0}}
-    @media (prefers-reduced-motion:reduce){.ff-boot-ring,.ff-boot-sweep,.ff-boot-bar::after,.ff-boot-topo,.ff-boot-topo path,.ff-boot-grid,.ff-boot-logo,.ff-boot-stage-svg,.ff-boot-cloud,.ff-flood-zone,.ff-safe-route,.ff-route-beacon,.ff-boot-card{animation:none!important;stroke-dashoffset:0!important}}
-  </style>
+  <link rel="stylesheet" href="/style.css?v=20261224f" />
+  <link rel="stylesheet" href="/shared-nav.css?v=20261224f" />
 </head>
 
 <body>
@@ -110,6 +60,11 @@
               <stop offset="55%" stop-color="#0284C7" />
               <stop offset="100%" stop-color="#10B981" />
             </linearGradient>
+            <linearGradient id="ffUnifiedRouteGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#1D4ED8" />
+              <stop offset="55%" stop-color="#0284C7" />
+              <stop offset="100%" stop-color="#10B981" />
+            </linearGradient>
           </defs>
           <path d="M12,64 L308,64 M26,20 L294,20 M92,8 L92,78 M214,8 L214,78" stroke="#E2E8F0" stroke-width="1" />
           <ellipse class="ff-flood-zone" cx="152" cy="47" rx="38" ry="15" />
@@ -132,100 +87,24 @@
         <div class="ff-boot-step" data-step="3">3. Safe Routes</div>
       </div>
 
-      <div class="ff-boot-track"><div id="ff-boot-bar" class="ff-boot-bar"></div></div>
+      <div class="ff-boot-track">
+        <div id="ff-boot-bar" class="ff-boot-bar"></div>
+      </div>
       <div class="ff-boot-meta">
         <span id="ff-boot-stage">Initializing map &amp; local safety zone...</span>
         <span id="ff-boot-pct" class="ff-boot-pct">16%</span>
       </div>
     </div>
   </div>
-  <script>
-    (function(){
-      window.__ffSplashBusy = true;
-      var startedAt = Date.now(), minDisplayMs = 1150, hideQueued = false;
-      function syncSteps(c){
-        var steps = document.querySelectorAll('#ff-boot-steps .ff-boot-step');
-        if (!steps.length) return;
-        var active = c >= 75 ? 3 : (c >= 45 ? 2 : 1);
-        steps.forEach(function(el, i){
-          var n = i + 1;
-          el.classList.toggle('is-done', n < active || c >= 100);
-          el.classList.toggle('is-active', n === active && c < 100);
-        });
-      }
-      window.FloodForgeBootSplash = {
-        setProgress: function(p, m){
-          var b = document.getElementById('ff-boot-bar'), s = document.getElementById('ff-boot-stage'), t = document.getElementById('ff-boot-pct');
-          var c = Math.max(0, Math.min(100, Math.round(p)));
-          if (b) b.style.width = c + '%';
-          if (s && m) s.textContent = m;
-          if (t) t.textContent = c + '%';
-          syncSteps(c);
-        },
-        hide: function(){
-          var e = document.getElementById('ff-boot-splash');
-          if (!e || e.hidden || hideQueued) return;
-          hideQueued = true;
-          this.setProgress(100, 'Ready');
-          var wait = Math.max(0, minDisplayMs - (Date.now() - startedAt));
-          setTimeout(function(){
-            var exitMs = 520;
-            var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-            var flyer = null, dstLogo = null;
-            if (!reduced) {
-              var srcLogo = e.querySelector('.ff-boot-logo');
-              dstLogo = document.querySelector('.brand-logo');
-              if (srcLogo && dstLogo && typeof srcLogo.animate === 'function') {
-                var sr = srcLogo.getBoundingClientRect(), dr = dstLogo.getBoundingClientRect();
-                if (sr.width && dr.width) {
-                  flyer = srcLogo.cloneNode(true);
-                  flyer.className = '';
-                  flyer.style.cssText = 'position:fixed;left:'+sr.left+'px;top:'+sr.top+'px;width:'+sr.width+'px;height:'+sr.height+'px;border-radius:10px;object-fit:cover;z-index:12050;pointer-events:none;margin:0;will-change:transform,opacity;box-shadow:0 8px 22px rgba(29,78,216,.24),0 0 0 2px #FFF;transform-origin:center center;';
-                  srcLogo.style.opacity = '0';
-                  dstLogo.style.opacity = '0';
-                  document.body.appendChild(flyer);
-                  var dx = (dr.left + dr.width / 2) - (sr.left + sr.width / 2);
-                  var dy = (dr.top + dr.height / 2) - (sr.top + sr.height / 2);
-                  var sc = dr.width / sr.width;
-                  var midX = dx * 0.45 - 18;
-                  var midY = dy * 0.56 - 14;
-                  flyer.animate([
-                    { transform: 'translate3d(0,0,0) scale(1)' },
-                    { transform: 'translate3d('+midX+'px,'+midY+'px,0) scale('+(1 + (sc - 1)*0.38)+')', offset: 0.48 },
-                    { transform: 'translate3d('+dx+'px,'+dy+'px,0) scale('+sc+')' }
-                  ], { duration: 510, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'forwards' });
-                }
-              }
-            }
-            e.classList.add('ff-boot-done');
-            setTimeout(function(){
-              window.__ffSplashBusy = false;
-              if (dstLogo) dstLogo.style.opacity = '';
-              if (flyer && flyer.parentNode) flyer.parentNode.removeChild(flyer);
-              e.hidden = true;
-              window.dispatchEvent(new Event('ff:boot-ready'));
-            }, exitMs);
-          }, wait);
-        }
-      };
-      window.FloodForgeBootSplash.setProgress(26, 'Connecting to Chennai spatial network...');
-      setTimeout(function(){ var e = document.getElementById('ff-boot-splash'); if (e && !e.hidden) window.FloodForgeBootSplash.hide(); }, 12000);
-    })();
-  </script>
+  <script src="/js/bootSplash.js?v=20261224a"></script>
+  <script>window.FloodForgeBootSplash.setProgress(26, 'Connecting to Chennai spatial network...');</script>
 
-  <div id="map" aria-label="FloodForge Citizen Safe Map"></div>
-
-  <!-- Subtle Initial Load Indicator -->
-  <div id="loading-skeleton" class="loading-pill">
-    <span class="pulse-dot"></span> Checking local roads &amp; hospitals near you...
-  </div>
-
-  <!-- Clean Top Navigation Bar (Single Switcher + Plain Status) -->
-  <header class="tactical-header">
-    <div class="header-left">
+  <!-- Unified Fixed-Position Top Navigation Bar -->
+  <header class="ff-unified-header tactical-header">
+    <div class="ff-nav-left header-left">
       <button type="button" id="btn-brand-welcome" class="brand-trigger" title="View FloodForge Complete Overview">
         <img src="/img/floodforge-logo.png" alt="FloodForge logo" class="brand-logo" width="36" height="36" />
-        <div class="brand-text">
+        <div class="ff-brand-copy brand-text">
           <strong>FloodForge</strong>
           <span>Safe Travel &amp; Flood Alerts</span>
         </div>
@@ -238,381 +117,552 @@
       </select>
     </div>
 
-    <!-- Single Plain-English Area Status Badge -->
-    <div id="citizen-area-status" class="area-status-pill" data-level="GREEN" role="status" aria-live="polite">
+    <!-- Center Fixed 4-Portal Switcher -->
+    <nav class="ff-nav-center" aria-label="Portal Switcher">
+      <div class="portal-switch" role="navigation" aria-label="Portal Switcher">
+        <a href="/" class="portal-pill portal-active" data-shell-view="map" aria-current="page">Citizen Map</a>
+        <a href="/rewards" class="portal-pill portal-link" data-shell-view="rewards"
+          title="Open 2 km Civic Rewards &amp; Coupons Page">Rewards</a>
+        <a href="/research" class="portal-pill portal-link" data-shell-view="research"
+          title="Open Hydrological Research &amp; Past/Future Analytics">Research</a>
+        <a href="/admin" class="portal-pill portal-link" data-shell-view="admin"
+          title="Open Municipal Admin Command Center">Municipal Admin</a>
+      </div>
+    </nav>
+
+    <!-- Right Utilities -->
+    <div class="ff-nav-right header-right">
+      <button type="button" id="btn-rewards-wallet" class="rewards-pill-btn"
+        title="Verified Citizen Login &amp; 2 km Reward Store">
+        <span class="rewards-dot" id="rewards-notify-dot" hidden></span>
+        <span id="rewards-pill-label">Sign In to Earn</span>
+      </button>
+      <button type="button" id="btn-welcome-guide" class="guide-btn" title="Open FloodForge Overview Guide">?
+        Guide</button>
+      <button type="button" id="btn-interactive-tour" class="tour-btn" title="Interactive Product Tour">? Tour</button>
+      <button type="button" id="btn-theme-toggle" class="theme-btn" title="Toggle Light / Dark Mode"
+        aria-label="Toggle Light or Dark Mode">🌙</button>
+      <button type="button" id="btn-mobile-menu" class="mobile-menu-btn" aria-expanded="false"
+        aria-controls="mobile-nav-drawer" aria-label="Open Navigation Menu">☰</button>
+    </div>
+  </header>
+
+  <!-- Mobile Header Overflow Drawer (<= 768px) -->
+  <nav id="mobile-nav-drawer" class="mobile-nav-drawer" aria-label="Mobile Menu" hidden>
+    <div class="mobile-drawer-portals">
+      <a href="/" class="mobile-drawer-link is-active" data-shell-view="map">🗺️ Citizen Map</a>
+      <a href="/rewards" class="mobile-drawer-link" data-shell-view="rewards">🎁 Rewards</a>
+      <a href="/research" class="mobile-drawer-link" data-shell-view="research">🔬 Research Lab</a>
+      <a href="/admin" class="mobile-drawer-link" data-shell-view="admin">🛡️ Municipal Admin</a>
+    </div>
+    <div class="mobile-drawer-row">
+      <label for="mobile-select-city">City</label>
+      <select id="mobile-select-city" class="tac-input">
+        <option value="chennai">📍 Chennai</option>
+        <option value="indore">📍 Indore</option>
+      </select>
+    </div>
+    <div class="mobile-drawer-actions">
+      <button type="button" id="btn-mobile-guide" class="mobile-action-btn">? Overview Guide</button>
+      <button type="button" id="btn-mobile-tour" class="mobile-action-btn">✨ Product Tour</button>
+      <button type="button" id="btn-mobile-theme" class="mobile-action-btn">🌙 Switch Theme</button>
+      <button type="button" id="btn-mobile-report" class="mobile-action-btn mobile-action-danger">+ Report Flooding /
+        Drain</button>
+    </div>
+  </nav>
+
+  <!-- Live Citizen Map View (Mounted Persistently Underneath All Shell Views) -->
+  <div id="view-map" class="shell-view-map active">
+    <div id="map" aria-label="FloodForge Citizen Safe Map"></div>
+
+    <!-- Subtle Initial Load Indicator -->
+    <div id="loading-skeleton" class="loading-pill">
+      <span class="pulse-dot"></span> Checking local roads &amp; hospitals near you...
+    </div>
+
+    <!-- Floating Area Status Pill below unified navbar -->
+    <div id="citizen-area-status" class="area-status-pill area-status-float" data-level="GREEN" role="status"
+      aria-live="polite">
       <span class="area-status-dot"></span>
       <span id="area-status-text">Area Status: Mostly Clear • Checking forecast...</span>
     </div>
 
-    <!-- Right Utility Bar: Single Portal Switcher + Tour + Theme -->
-    <div class="header-right">
-      <div class="portal-switch" role="navigation" aria-label="Portal Switcher">
-        <span class="portal-pill portal-active">Citizen Map</span>
-        <a href="/admin" class="portal-pill portal-link" title="Open Municipal Admin Command Center">Municipal Admin</a>
-      </div>
-      <button type="button" id="btn-rewards-wallet" class="rewards-pill-btn" title="Verified Citizen Login &amp; 2 km Reward Store">
-        <span class="rewards-dot" id="rewards-notify-dot" hidden></span>
-        <span id="rewards-pill-label">Sign In to Earn</span>
+    <!-- Map Problem Pin Filter Chips -->
+    <div id="map-pin-filters" class="pin-filter-bar" role="group" aria-label="Filter Problem Pins">
+      <button type="button" class="pin-filter-chip active" data-pin-filter="all">All</button>
+      <button type="button" class="pin-filter-chip" data-pin-filter="choked"><span class="desk-only-lbl">Choked
+          Drain</span><span class="mob-only-lbl">Blocked</span></button>
+      <button type="button" class="pin-filter-chip" data-pin-filter="waterlogging"><span
+          class="desk-only-lbl">Waterlogging</span><span class="mob-only-lbl">Flooded</span></button>
+      <button type="button" class="pin-filter-chip" data-pin-filter="verified"><span class="desk-only-lbl">Verified
+          Only</span><span class="mob-only-lbl">Verified</span></button>
+      <button type="button" class="pin-filter-chip pin-filter-resolved-desk"
+        data-pin-filter="resolved">Resolved</button>
+    </div>
+
+    <!-- Compact Floating Map Layers Pill (Top-Right of Map Canvas) -->
+    <div class="layers-fab-wrap" id="layers-fab-wrap">
+      <button type="button" id="btn-map-layers" class="layers-fab-btn" aria-expanded="false"
+        aria-controls="map-layers-popover" title="Show or hide map overlays">
+        🗂️ Layers
       </button>
-      <button type="button" id="btn-welcome-guide" class="guide-btn" title="Open FloodForge Overview Guide">? Guide</button>
-      <button type="button" id="btn-interactive-tour" class="tour-btn" title="Interactive Product Tour">? Tour</button>
-      <button type="button" id="btn-theme-toggle" class="theme-btn" title="Toggle Light / Dark Mode"
-        aria-label="Toggle Light or Dark Mode">🌙</button>
-    </div>
-  </header>
-
-  <!-- Compact Floating Map Layers Pill (Top-Right of Map Canvas) -->
-  <div class="layers-fab-wrap" id="layers-fab-wrap">
-    <button type="button" id="btn-map-layers" class="layers-fab-btn" aria-expanded="false"
-      aria-controls="map-layers-popover" title="Show or hide map overlays">
-      🗂️ Layers
-    </button>
-    <div id="map-layers-popover" class="layers-popover" role="group" aria-label="Map Layers" hidden>
-      <div class="layers-popover-head">
-        <strong>Map Layers</strong>
-        <button type="button" id="btn-close-layers" class="icon-btn" aria-label="Close Layers">✕</button>
+      <div id="map-layers-popover" class="layers-popover" role="group" aria-label="Map Layers" hidden>
+        <div class="layers-popover-head">
+          <strong>Map Layers</strong>
+          <button type="button" id="btn-close-layers" class="icon-btn" aria-label="Close Layers">✕</button>
+        </div>
+        <label class="layer-toggle-row">
+          <span><i class="swatch" style="background:#F59E0B;"></i> Flooded Roads</span>
+          <input type="checkbox" data-layer-toggle="roads" checked />
+        </label>
+        <label class="layer-toggle-row">
+          <span><i class="swatch" style="background:#0D9488;"></i> Nearby Drains &amp; Manholes</span>
+          <input type="checkbox" data-layer-toggle="manholes" checked />
+        </label>
+        <label class="layer-toggle-row">
+          <span><i class="swatch" style="background:#10B981;"></i> Hospitals &amp; Shelters</span>
+          <input type="checkbox" data-layer-toggle="hospitals" checked />
+        </label>
+        <label class="layer-toggle-row">
+          <span><i class="swatch" style="background:#60A5FA;"></i> Live Rain Clouds</span>
+          <input type="checkbox" data-layer-toggle="nowcast" checked />
+        </label>
+        <label class="layer-toggle-row">
+          <span><i class="swatch" style="background:#475569;"></i> Ward Boundaries</span>
+          <input type="checkbox" data-layer-toggle="wards" />
+        </label>
       </div>
-      <label class="layer-toggle-row">
-        <span><i class="swatch" style="background:#F59E0B;"></i> Flooded Roads</span>
-        <input type="checkbox" data-layer-toggle="roads" checked />
-      </label>
-      <label class="layer-toggle-row">
-        <span><i class="swatch" style="background:#0D9488;"></i> Nearby Drains &amp; Manholes</span>
-        <input type="checkbox" data-layer-toggle="manholes" checked />
-      </label>
-      <label class="layer-toggle-row">
-        <span><i class="swatch" style="background:#10B981;"></i> Hospitals &amp; Shelters</span>
-        <input type="checkbox" data-layer-toggle="hospitals" checked />
-      </label>
-      <label class="layer-toggle-row">
-        <span><i class="swatch" style="background:#60A5FA;"></i> Live Rain Clouds</span>
-        <input type="checkbox" data-layer-toggle="nowcast" checked />
-      </label>
     </div>
-  </div>
 
-  <!-- Calm Google-Maps Style Left Card (340px) -->
-  <aside class="left-dock" id="left-command-dock" aria-label="Safe Travel Controls">
-    <button type="button" id="btn-edge-left-dock" class="edge-handle edge-right"
-      aria-label="Collapse or Expand Travel Panel" aria-expanded="true" title="Collapse / Expand">‹</button>
+    <!-- Calm Google-Maps Style Left Card (340px Desktop / Bottom Sheet Mobile) -->
+    <aside class="left-dock" id="left-command-dock" aria-label="Safe Travel Controls">
+      <button type="button" id="btn-edge-left-dock" class="edge-handle edge-right"
+        aria-label="Collapse or Expand Travel Panel" aria-expanded="true" title="Collapse / Expand">‹</button>
 
-    <div class="dock-scroll">
-      <!-- 1. Your Location & Safety Status -->
-      <section class="dock-card" id="citizen-zone-card">
-        <div class="card-title-row">
-          <h3>📍 Your Location &amp; Safety</h3>
-          <button type="button" id="btn-recenter-zone" class="pill-btn" title="Detect my current GPS location">
-            Use My Location
+      <div class="mobile-sheet-chrome">
+        <div class="mobile-sheet-handle" id="btn-mobile-sheet-grab" aria-hidden="true"></div>
+        <div class="mobile-sheet-head">
+          <strong id="mobile-dock-sheet-title">Your Location &amp; Nearby Care</strong>
+          <button type="button" id="btn-mobile-close-dock" class="icon-btn" aria-label="Collapse Sheet">×</button>
+        </div>
+      </div>
+
+      <div class="dock-scroll">
+        <!-- 1. Your Location & Safety Status -->
+        <section class="dock-card" id="citizen-zone-card">
+          <div class="card-title-row">
+            <h3>📍 Your Location &amp; Safety</h3>
+            <button type="button" id="btn-recenter-zone" class="pill-btn" title="Detect my current GPS location">
+              Use My Location
+            </button>
+          </div>
+          <label for="select-locality" class="sr-only">Choose Neighborhood</label>
+          <select id="select-locality" class="tac-input locality-select">
+            <option value="13.0418,80.2341" selected>T. Nagar, Chennai</option>
+            <option value="13.0850,80.2101">Anna Nagar, Chennai</option>
+            <option value="13.0067,80.2206">Guindy, Chennai</option>
+            <option value="13.0827,80.2707">Chennai Central</option>
+            <option value="13.0012,80.2565">Adyar, Chennai</option>
+            <option value="12.9815,80.2180">Velachery, Chennai</option>
+          </select>
+          <p id="citizen-safety-summary" class="safety-summary">
+            Roads around you are passable. No severe flooding within 2 km.
+          </p>
+        </section>
+
+        <!-- 2. Find a Safe Route -->
+        <section class="dock-card" id="routing-widget-card">
+          <div class="card-title-row">
+            <h3>🧭 Find a Safe Route</h3>
+            <button type="button" id="btn-clear-route" class="text-link-btn" hidden>Clear</button>
+          </div>
+
+          <div class="input-row">
+            <input type="text" id="input-start" class="tac-input"
+              placeholder="Start Location (neighborhood or street)..." autocomplete="off" />
+            <button type="button" id="btn-pick-start" class="sq-btn" title="Tap map to set Start Location">📍
+              Pick</button>
+            <div id="results-start" class="search-dropdown"></div>
+          </div>
+
+          <div class="input-row">
+            <input type="text" id="input-end" class="tac-input" placeholder="Where to? (Hospital, Shelter, or Street)"
+              autocomplete="off" />
+            <button type="button" id="btn-pick-end" class="sq-btn" title="Tap map to set Destination">🏁 Pick</button>
+            <div id="results-end" class="search-dropdown"></div>
+          </div>
+
+          <div id="map-pick-banner" class="pick-banner" hidden></div>
+
+          <button type="button" id="btn-nearest-hospital" class="hosp-quick-btn">
+            🏥 Route to Nearest Safe Hospital
           </button>
+
+          <button type="button" id="btn-find-route" class="btn-primary btn-full">
+            Get Safe Directions
+          </button>
+
+          <div id="avoid-streets-bar" class="avoid-bar" hidden></div>
+
+          <div id="route-summary" class="route-summary" hidden></div>
+
+          <div id="route-layer-toggles" class="route-toggles" hidden>
+            <label><input type="checkbox" id="chk-show-safe" checked /> <span class="lbl-safe">━ Safe
+                Route</span></label>
+            <label><input type="checkbox" id="chk-show-normal" checked /> <span class="lbl-std">--- Regular
+                Route</span></label>
+          </div>
+        </section>
+
+        <!-- 3. Nearby Open Hospitals (Top 5 within 2 km) -->
+        <section class="dock-card" id="citizen-hospitals-card">
+          <div class="card-title-row">
+            <h3>🏥 Nearby Open Hospitals</h3>
+            <span class="sub-muted" id="nearby-hosp-count">Within 2 km</span>
+          </div>
+          <ul id="list-nearby-hospitals" class="nearby-hosp-list">
+            <li class="empty-msg">Finding open hospitals near you...</li>
+          </ul>
+        </section>
+
+        <!-- 4. My Activity (Submitted Reports, Status, Rejection Reason & Delete) -->
+        <section class="dock-card" id="citizen-activity-card">
+          <div class="card-title-row">
+            <h3>📋 My Activity</h3>
+            <span class="sub-muted" id="my-activity-count">0 reports</span>
+          </div>
+          <ul id="list-my-activity" class="my-activity-list">
+            <li class="empty-msg">Sign in to view your submitted drain reports and verification status.</li>
+          </ul>
+        </section>
+      </div>
+
+      <!-- Prominent Bottom Report CTA -->
+      <div class="dock-footer">
+        <button type="button" id="btn-open-report-modal" class="report-cta-btn">
+          + Report Flooding or Blocked Drain
+        </button>
+      </div>
+    </aside>
+
+    <!-- Interactive Street Telemetry & Hydraulic Audit Card (Civic Light) -->
+    <section id="street-card" class="street-card" aria-label="Street Telemetry and Hydraulic Audit" hidden>
+      <div class="street-card-accent"></div>
+      <div class="mobile-sheet-handle mobile-sheet-only-handle" aria-hidden="true"></div>
+      <div class="street-card-head">
+        <div class="street-card-kicker-wrap">
+          <span class="street-audit-title">
+            <span class="desk-only-lbl">Street Telemetry &amp; Hydraulic Audit</span>
+            <span class="mob-only-lbl">Location &amp; Flood Status</span>
+          </span>
         </div>
-        <label for="select-locality" class="sr-only">Choose Neighborhood</label>
-        <select id="select-locality" class="tac-input locality-select">
-          <option value="13.0418,80.2341" selected>T. Nagar, Chennai</option>
-          <option value="13.0850,80.2101">Anna Nagar, Chennai</option>
-          <option value="13.0067,80.2206">Guindy, Chennai</option>
-          <option value="13.0827,80.2707">Chennai Central</option>
-          <option value="13.0012,80.2565">Adyar, Chennai</option>
-          <option value="12.9815,80.2180">Velachery, Chennai</option>
-        </select>
-        <p id="citizen-safety-summary" class="safety-summary">
-          Roads around you are passable. No severe flooding within 2 km.
-        </p>
+        <button type="button" id="btn-close-street-card" class="icon-btn" aria-label="Close Street Audit">×</button>
+      </div>
+
+      <!-- Crisp Plain-English Summary Card (<= 768px Mobile Sheet) -->
+      <div class="mob-audit-card" id="mob-audit-card">
+        <div class="mob-audit-top">
+          <div class="mob-audit-id">
+            <strong id="mob-audit-name">Street Name</strong>
+            <small id="mob-audit-sub">Tap Avoid or Report to take action</small>
+          </div>
+          <div class="mob-audit-metric">
+            <span id="mob-audit-depth" class="mono mob-depth-val">0.0 cm</span>
+            <span id="mob-audit-status" class="status-badge drained">Clear (&lt;1.5cm)</span>
+          </div>
+        </div>
+        <div id="mob-audit-history" class="mob-audit-history">
+          No prior drain complaints logged here
+        </div>
+      </div>
+
+      <div class="street-card-rows">
+        <div class="sc-row">
+          <span>Street Name</span>
+          <strong id="disp-name" class="sc-val-primary">Street Name</strong>
+        </div>
+        <div class="sc-row">
+          <span>Sea Level Elev</span>
+          <strong id="disp-elev" class="mono">-- m MSL</strong>
+        </div>
+        <div class="sc-row">
+          <span>Water Flow</span>
+          <strong id="disp-flow">--</strong>
+        </div>
+        <div class="sc-row">
+          <span>Surface Material</span>
+          <strong id="disp-surface">--</strong>
+        </div>
+        <div class="sc-row">
+          <span>Inlet Intake</span>
+          <strong id="disp-intake" class="mono">-- L/sec</strong>
+        </div>
+        <div class="sc-row">
+          <span>Water Depth</span>
+          <strong id="disp-depth" class="mono sc-val-depth">-- cm</strong>
+        </div>
+        <div class="sc-row">
+          <span>Est. Clearance Time</span>
+          <strong id="disp-clearance" class="mono">--</strong>
+        </div>
+        <div class="sc-row sc-row-status">
+          <span>Status</span>
+          <span id="disp-status" class="status-badge drained">Clear (&lt;1.5cm)</span>
+        </div>
+      </div>
+
+      <div class="street-card-actions">
+        <button type="button" id="btn-avoid-street" class="btn-avoid">
+          <span class="desk-only-lbl">Avoid Street in Route</span>
+          <span class="mob-only-lbl">Avoid</span>
+        </button>
+        <button type="button" id="btn-mob-confirm-mh" class="btn-mob-confirm" hidden>👍 I See This Too</button>
+        <button type="button" id="btn-mob-gcc-letter" class="btn-mob-letter" hidden>📄 Draft GCC Letter</button>
+        <button type="button" id="btn-report-street-drain" class="btn-report-street">
+          <span class="desk-only-lbl">Report Drain Issue Here</span>
+          <span class="mob-only-lbl">Report Issue</span>
+        </button>
+      </div>
+      <button type="button" id="btn-audit-streetview" class="btn-sv-mini btn-sv-link"
+        title="Look at 360° Street View">🚶 Open 360° Street View</button>
+    </section>
+
+    <!-- Simple 3-Step Citizen Flood / Drain Report Modal -->
+    <div id="citizen-report-backdrop" class="modal-backdrop" hidden>
+      <section id="citizen-report-modal" class="report-modal" role="dialog" aria-modal="true"
+        aria-labelledby="report-modal-title">
+        <div class="report-modal-head">
+          <div>
+            <h3 id="report-modal-title">Report Flooding or Blocked Drain</h3>
+            <p class="report-sub">Helps neighbors detour safely and alerts Greater Chennai Corporation.</p>
+          </div>
+          <button type="button" id="btn-close-report-modal" class="icon-btn" aria-label="Close Report Form">✕</button>
+        </div>
+
+        <!-- Step 1: Pick Issue -->
+        <div class="report-step">
+          <span class="step-badge">1</span>
+          <div class="step-body">
+            <label class="step-label">What is happening here?</label>
+            <div class="issue-pills" id="report-issue-pills" role="radiogroup" aria-label="Issue Type">
+              <button type="button" class="issue-pill active" data-issue="Waterlogging on Street">Waterlogging</button>
+              <button type="button" class="issue-pill" data-issue="Blocked / Overflowing Drain">Blocked Drain</button>
+              <button type="button" class="issue-pill" data-issue="Open / Damaged Manhole">Open Manhole</button>
+              <button type="button" class="issue-pill" data-issue="Sewer / Drain Backflow">Overflow</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Step 2: 50m Geofence & Live On-Site Camera Proof -->
+        <div class="report-step">
+          <span class="step-badge">2</span>
+          <div class="step-body">
+            <label class="step-label">On-Site Verification &amp; Live Camera</label>
+            <div class="report-loc-row">
+              <span id="report-loc-label" class="report-loc-pill">Near T. Nagar, Chennai</span>
+              <button type="button" id="btn-report-pick-map" class="text-link-btn">Change Spot on Map</button>
+            </div>
+            <div id="report-geofence-badge" class="geofence-badge geo-far">
+              Checking GPS distance to drain...
+            </div>
+            <div class="cam-box" id="report-cam-box">
+              <div class="cam-stage">
+                <video id="report-cam-video" autoplay playsinline muted></video>
+                <img id="report-cam-preview" alt="Captured on-site drain proof" hidden />
+              </div>
+              <div id="report-cam-status" class="cam-status-txt">Initializing live camera...</div>
+              <div id="report-cam-fallback" class="cam-fallback-wrap" hidden></div>
+              <div class="cam-btn-row">
+                <button type="button" id="btn-capture-live-photo" class="btn-cam-capture">📸 Capture Live Photo</button>
+                <button type="button" id="btn-retake-photo" class="btn-cam-retake" hidden>↺ Retake</button>
+              </div>
+            </div>
+            <textarea id="report-notes" class="tac-input" rows="2"
+              placeholder="Optional landmark or water level note (e.g. knee-deep near bus stop)..."></textarea>
+          </div>
+        </div>
+
+        <!-- Step 3: Submit & Demo GPS Override Footer -->
+        <div class="report-step">
+          <span class="step-badge">3</span>
+          <div class="step-body">
+            <button type="button" id="btn-submit-citizen-report" class="btn-danger-full" disabled>
+              Capture &amp; Submit Report
+            </button>
+            <label class="demo-gps-toggle" title="Hackathon laptop demo override: snap GPS inside 50m radius">
+              <input type="checkbox" id="chk-citizen-demo-gps" />
+              <span>Demo GPS: Snap to Drain</span>
+            </label>
+          </div>
+        </div>
       </section>
+    </div>
 
-      <!-- 2. Find a Safe Route -->
-      <section class="dock-card" id="routing-widget-card">
-        <div class="card-title-row">
-          <h3>🧭 Find a Safe Route</h3>
-          <button type="button" id="btn-clear-route" class="text-link-btn" hidden>Clear</button>
+    <!-- Verified Citizen Sign-In Modal (Gates ONLY Reporting & Reward Redemption) -->
+    <div id="citizen-auth-backdrop" class="modal-backdrop" hidden>
+      <section id="citizen-auth-modal" class="report-modal auth-modal" role="dialog" aria-modal="true"
+        aria-labelledby="auth-modal-title">
+        <div class="report-modal-head">
+          <div>
+            <span class="reward-kicker">VERIFIED CITIZEN ACCESS</span>
+            <h3 id="auth-modal-title">Sign In to Earn Civic Credits</h3>
+            <p class="report-sub">Flood maps, 2 km hospital lookup &amp; A* safe routes stay open without sign-in.</p>
+          </div>
+          <button type="button" id="btn-close-auth-modal" class="icon-btn" aria-label="Close Sign In">✕</button>
         </div>
 
-        <div class="input-row">
-          <input type="text" id="input-start" class="tac-input" placeholder="Start Location (neighborhood or street)..."
-            autocomplete="off" />
-          <button type="button" id="btn-pick-start" class="sq-btn" title="Tap map to set Start Location">📍 Pick</button>
-          <div id="results-start" class="search-dropdown"></div>
-        </div>
-
-        <div class="input-row">
-          <input type="text" id="input-end" class="tac-input" placeholder="Where to? (Hospital, Shelter, or Street)"
-            autocomplete="off" />
-          <button type="button" id="btn-pick-end" class="sq-btn" title="Tap map to set Destination">🏁 Pick</button>
-          <div id="results-end" class="search-dropdown"></div>
-        </div>
-
-        <div id="map-pick-banner" class="pick-banner" hidden></div>
-
-        <button type="button" id="btn-nearest-hospital" class="hosp-quick-btn">
-          🏥 Route to Nearest Safe Hospital
+        <button type="button" id="btn-demo-citizen-login" class="btn-primary btn-full demo-login-btn">
+          ✓ 1-Tap Demo Verified Citizen Login (Arjun K.)
         </button>
 
-        <button type="button" id="btn-find-route" class="btn-primary btn-full">
-          Get Safe Directions
-        </button>
+        <div class="auth-divider"><span>or verify with Mobile + OTP</span></div>
 
-        <div id="avoid-streets-bar" class="avoid-bar" hidden></div>
-
-        <div id="route-summary" class="route-summary" hidden></div>
-
-        <div id="route-layer-toggles" class="route-toggles" hidden>
-          <label><input type="checkbox" id="chk-show-safe" checked /> <span class="lbl-safe">━ Safe Route</span></label>
-          <label><input type="checkbox" id="chk-show-normal" checked /> <span class="lbl-std">--- Regular Route</span></label>
-        </div>
-      </section>
-
-      <!-- 3. Nearby Open Hospitals (Top 5 within 2 km) -->
-      <section class="dock-card" id="citizen-hospitals-card">
-        <div class="card-title-row">
-          <h3>🏥 Nearby Open Hospitals</h3>
-          <span class="sub-muted" id="nearby-hosp-count">Within 2 km</span>
-        </div>
-        <ul id="list-nearby-hospitals" class="nearby-hosp-list">
-          <li class="empty-msg">Finding open hospitals near you...</li>
-        </ul>
-      </section>
-    </div>
-
-    <!-- Prominent Bottom Report CTA -->
-    <div class="dock-footer">
-      <button type="button" id="btn-open-report-modal" class="report-cta-btn">
-        + Report Flooding or Blocked Drain
-      </button>
-    </div>
-  </aside>
-
-  <!-- Interactive Street Telemetry & Hydraulic Audit Card (Civic Light) -->
-  <section id="street-card" class="street-card" aria-label="Street Telemetry and Hydraulic Audit" hidden>
-    <div class="street-card-accent"></div>
-    <div class="street-card-head">
-      <div class="street-card-kicker-wrap">
-        <span class="street-audit-title">Street Telemetry &amp; Hydraulic Audit</span>
-      </div>
-      <button type="button" id="btn-close-street-card" class="icon-btn" aria-label="Close Street Audit">×</button>
-    </div>
-
-    <div class="street-card-rows">
-      <div class="sc-row">
-        <span>Street Name</span>
-        <strong id="disp-name" class="sc-val-primary">Street Name</strong>
-      </div>
-      <div class="sc-row">
-        <span>Sea Level Elev</span>
-        <strong id="disp-elev" class="mono">-- m MSL</strong>
-      </div>
-      <div class="sc-row">
-        <span>Water Flow</span>
-        <strong id="disp-flow">--</strong>
-      </div>
-      <div class="sc-row">
-        <span>Surface Material</span>
-        <strong id="disp-surface">--</strong>
-      </div>
-      <div class="sc-row">
-        <span>Inlet Intake</span>
-        <strong id="disp-intake" class="mono">-- L/sec</strong>
-      </div>
-      <div class="sc-row">
-        <span>Water Depth</span>
-        <strong id="disp-depth" class="mono sc-val-depth">-- cm</strong>
-      </div>
-      <div class="sc-row">
-        <span>Est. Clearance Time</span>
-        <strong id="disp-clearance" class="mono">--</strong>
-      </div>
-      <div class="sc-row sc-row-status">
-        <span>Status</span>
-        <span id="disp-status" class="status-badge drained">Clear (&lt;1.5cm)</span>
-      </div>
-    </div>
-
-    <div class="street-card-actions">
-      <button type="button" id="btn-avoid-street" class="btn-avoid">Avoid Street in Route</button>
-      <button type="button" id="btn-report-street-drain" class="btn-report-street">Report Drain Issue Here</button>
-    </div>
-    <button type="button" id="btn-audit-streetview" class="btn-sv-mini btn-sv-link" title="Look at 360° Street View">🚶 Open 360° Street View</button>
-  </section>
-
-  <!-- Simple 3-Step Citizen Flood / Drain Report Modal -->
-  <div id="citizen-report-backdrop" class="modal-backdrop" hidden>
-    <section id="citizen-report-modal" class="report-modal" role="dialog" aria-modal="true"
-      aria-labelledby="report-modal-title">
-      <div class="report-modal-head">
-        <div>
-          <h3 id="report-modal-title">Report Flooding or Blocked Drain</h3>
-          <p class="report-sub">Helps neighbors detour safely and alerts Greater Chennai Corporation.</p>
-        </div>
-        <button type="button" id="btn-close-report-modal" class="icon-btn" aria-label="Close Report Form">✕</button>
-      </div>
-
-      <!-- Step 1: Pick Issue -->
-      <div class="report-step">
-        <span class="step-badge">1</span>
-        <div class="step-body">
-          <label class="step-label">What is happening here?</label>
-          <div class="issue-pills" id="report-issue-pills" role="radiogroup" aria-label="Issue Type">
-            <button type="button" class="issue-pill active" data-issue="Waterlogging on Street">Waterlogging</button>
-            <button type="button" class="issue-pill" data-issue="Blocked / Overflowing Drain">Blocked Drain</button>
-            <button type="button" class="issue-pill" data-issue="Open / Damaged Manhole">Open Manhole</button>
-            <button type="button" class="issue-pill" data-issue="Sewer / Drain Backflow">Overflow</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Step 2: 50m Geofence & Live On-Site Camera Proof -->
-      <div class="report-step">
-        <span class="step-badge">2</span>
-        <div class="step-body">
-          <label class="step-label">On-Site Verification &amp; Live Camera</label>
-          <div class="report-loc-row">
-            <span id="report-loc-label" class="report-loc-pill">Near T. Nagar, Chennai</span>
-            <button type="button" id="btn-report-pick-map" class="text-link-btn">Change Spot on Map</button>
-          </div>
-          <div id="report-geofence-badge" class="geofence-badge geo-far">
-            Checking GPS distance to drain...
-          </div>
-          <div class="cam-box" id="report-cam-box">
-            <div class="cam-stage">
-              <video id="report-cam-video" autoplay playsinline muted></video>
-              <img id="report-cam-preview" alt="Captured on-site drain proof" hidden />
-            </div>
-            <div id="report-cam-status" class="cam-status-txt">Initializing live camera...</div>
-            <div id="report-cam-fallback" class="cam-fallback-wrap" hidden></div>
-            <div class="cam-btn-row">
-              <button type="button" id="btn-capture-live-photo" class="btn-cam-capture">📸 Capture Live Photo</button>
-              <button type="button" id="btn-retake-photo" class="btn-cam-retake" hidden>↺ Retake</button>
-            </div>
-          </div>
-          <textarea id="report-notes" class="tac-input" rows="2"
-            placeholder="Optional landmark or water level note (e.g. knee-deep near bus stop)..."></textarea>
-        </div>
-      </div>
-
-      <!-- Step 3: Submit & Demo GPS Override Footer -->
-      <div class="report-step">
-        <span class="step-badge">3</span>
-        <div class="step-body">
-          <button type="button" id="btn-submit-citizen-report" class="btn-danger-full" disabled>
-            Capture &amp; Submit Report
-          </button>
-          <label class="demo-gps-toggle" title="Hackathon laptop demo override: snap GPS inside 50m radius">
-            <input type="checkbox" id="chk-citizen-demo-gps" />
-            <span>Demo GPS: Snap to Drain</span>
+        <div class="auth-form-grid">
+          <label class="auth-field">
+            <span>Full Name</span>
+            <input type="text" id="auth-full-name" class="tac-input" placeholder="e.g., Priya Nair" />
+          </label>
+          <label class="auth-field">
+            <span>Mobile Number</span>
+            <input type="tel" id="auth-mobile" class="tac-input" placeholder="+91 98400 00000" />
+          </label>
+          <label class="auth-field">
+            <span>Simulated 4-Digit OTP / DigiLocker PIN</span>
+            <input type="text" id="auth-otp" class="tac-input mono" maxlength="4" value="2026" placeholder="2026" />
           </label>
         </div>
-      </div>
-    </section>
-  </div>
 
-  <!-- Verified Citizen Sign-In Modal (Gates ONLY Reporting & Reward Redemption) -->
-  <div id="citizen-auth-backdrop" class="modal-backdrop" hidden>
-    <section id="citizen-auth-modal" class="report-modal auth-modal" role="dialog" aria-modal="true"
-      aria-labelledby="auth-modal-title">
-      <div class="report-modal-head">
-        <div>
-          <span class="reward-kicker">VERIFIED CITIZEN ACCESS</span>
-          <h3 id="auth-modal-title">Sign In to Earn Civic Credits</h3>
-          <p class="report-sub">Flood maps, 2 km hospital lookup &amp; A* safe routes stay open without sign-in.</p>
+        <button type="button" id="btn-citizen-signin" class="btn-outline-blue btn-full">
+          Verify OTP &amp; Sign In
+        </button>
+      </section>
+    </div>
+
+    <!-- Auto-Drafted Official GCC Complaint Letter Modal -->
+    <div id="gcc-letter-backdrop" class="modal-backdrop" hidden>
+      <section id="gcc-letter-modal" class="report-modal gcc-letter-modal" role="dialog" aria-modal="true"
+        aria-labelledby="gcc-letter-title">
+        <div class="report-modal-head">
+          <div>
+            <span class="reward-kicker">COMMUNITY VERIFIED ESCALATION</span>
+            <h3 id="gcc-letter-title">Official GCC Complaint Letter</h3>
+            <p class="report-sub" id="gcc-letter-meta">Greater Chennai Corporation Stormwater Drainage Dept (SWD)</p>
+          </div>
+          <button type="button" id="btn-close-gcc-letter" class="icon-btn" aria-label="Close Letter">✕</button>
         </div>
-        <button type="button" id="btn-close-auth-modal" class="icon-btn" aria-label="Close Sign In">✕</button>
-      </div>
-
-      <button type="button" id="btn-demo-citizen-login" class="btn-primary btn-full demo-login-btn">
-        ✓ 1-Tap Demo Verified Citizen Login (Arjun K.)
-      </button>
-
-      <div class="auth-divider"><span>or verify with Mobile + OTP</span></div>
-
-      <div class="auth-form-grid">
-        <label class="auth-field">
-          <span>Full Name</span>
-          <input type="text" id="auth-full-name" class="tac-input" placeholder="e.g., Priya Nair" />
-        </label>
-        <label class="auth-field">
-          <span>Mobile Number</span>
-          <input type="tel" id="auth-mobile" class="tac-input" placeholder="+91 98400 00000" />
-        </label>
-        <label class="auth-field">
-          <span>Simulated 4-Digit OTP / DigiLocker PIN</span>
-          <input type="text" id="auth-otp" class="tac-input mono" maxlength="4" value="2026" placeholder="2026" />
-        </label>
-      </div>
-
-      <button type="button" id="btn-citizen-signin" class="btn-outline-blue btn-full">
-        Verify OTP &amp; Sign In
-      </button>
-    </section>
-  </div>
-
-  <!-- 2 km Civic Wallet & Neighborhood Reward Store Modal -->
-  <div id="civic-reward-backdrop" class="modal-backdrop" hidden>
-    <section id="civic-reward-modal" class="report-modal reward-modal" role="dialog" aria-modal="true"
-      aria-labelledby="reward-modal-title">
-      <div class="report-modal-head">
-        <div>
-          <span class="reward-kicker" id="wallet-citizen-badge">✓ VERIFIED CITIZEN WALLET</span>
-          <h3 id="reward-modal-title">🎁 Civic Credits &amp; 2 km Store</h3>
-          <p class="report-sub" id="reward-zone-sub">Redeem Civic Credits at verified partner shops within 2 km:</p>
+        <textarea id="gcc-letter-textarea" class="tac-input mono gcc-letter-body" rows="12" readonly></textarea>
+        <div class="gcc-letter-actions">
+          <button type="button" id="btn-copy-gcc-letter" class="btn-primary">📋 Copy Letter</button>
+          <a id="btn-email-gcc-letter" href="mailto:swd@chennaicorporation.gov.in" class="btn-outline-blue">✉️ Open in
+            Email</a>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;">
-          <button type="button" id="btn-citizen-logout" class="text-link-btn">Sign Out</button>
-          <button type="button" id="btn-close-reward-modal" class="icon-btn" aria-label="Close Wallet">✕</button>
+      </section>
+    </div>
+
+    <!-- Simple Bottom Forecast Bar & Clean Map Style Switcher (Desktop Dock / Mobile 'forecast' Sheet) -->
+    <div class="bottom-timeline-bar" id="bottom-timeline-bar">
+      <div class="mobile-sheet-chrome mobile-forecast-chrome">
+        <div class="mobile-sheet-handle" aria-hidden="true"></div>
+        <div class="mobile-sheet-head">
+          <strong>0m–180m Rain Forecast &amp; Map Style</strong>
+          <button type="button" id="btn-mobile-close-forecast" class="icon-btn" aria-label="Close Forecast">×</button>
         </div>
       </div>
-
-      <div class="wallet-stats-bar">
-        <span class="wallet-stat-pill" id="wallet-points-badge">0 Credits</span>
-        <span class="wallet-stat-meta mono" id="wallet-counts-meta">Pending: 0 Credits</span>
-      </div>
-
-      <div class="wallet-tabs" role="tablist" aria-label="Civic Wallet Sections">
-        <button type="button" id="btn-tab-store" class="wallet-tab active" role="tab" aria-selected="true">2 km Reward Store</button>
-        <button type="button" id="btn-tab-vouchers" class="wallet-tab" role="tab" aria-selected="false">My Vouchers &amp; Activity</button>
-      </div>
-
-      <div id="tab-reward-store" class="wallet-section">
-        <ul class="reward-offers-list" id="wallet-partners-list"></ul>
-      </div>
-
-      <div id="tab-reward-vouchers" class="wallet-section" hidden>
-        <div class="wallet-section-head">Active &amp; Used Coupons</div>
-        <div id="wallet-vouchers-list" class="wallet-vouchers-list">
-          <div class="empty-msg">No vouchers redeemed yet. Earn +50 Civic Credits per verified report and redeem in the 2 km Store.</div>
+      <div class="bottom-unified-dock">
+        <div class="timeline-card">
+          <div class="tl-top">
+            <button type="button" id="btn-timeline-play" class="play-btn">▶ Play</button>
+            <span class="tl-title">Rain &amp; Flood Forecast: <b id="timeline-active-label">Right Now</b></span>
+            <span id="timeline-rain-badge" class="tl-rain-pill">Clear</span>
+          </div>
+          <input type="range" id="timeline-slider" min="0" max="4" value="0" step="1"
+            aria-label="Rain and Flood Forecast Time" />
+          <div class="tl-ticks">
+            <button type="button" class="timeline-tick active" data-step-idx="0">Now</button>
+            <button type="button" class="timeline-tick" data-step-idx="1">In 30m</button>
+            <button type="button" class="timeline-tick" data-step-idx="2">In 1 hr</button>
+            <button type="button" class="timeline-tick" data-step-idx="3">In 2 hrs</button>
+            <button type="button" class="timeline-tick" data-step-idx="4">In 3 hrs</button>
+          </div>
         </div>
-        <div class="wallet-section-head" style="margin-top:8px;">Civic Credits Activity Ledger</div>
-        <ul id="wallet-ledger-list" class="ledger-list"></ul>
-      </div>
-    </section>
-  </div>
 
-  <!-- Simple Bottom Forecast Bar & Clean Map Style Switcher -->
-  <div class="bottom-timeline-bar">
-    <div class="bottom-unified-dock">
-      <div class="timeline-card">
-        <div class="tl-top">
-          <button type="button" id="btn-timeline-play" class="play-btn">▶ Play</button>
-          <span class="tl-title">Rain &amp; Flood Forecast: <b id="timeline-active-label">Right Now</b></span>
-          <span id="timeline-rain-badge" class="tl-rain-pill">Clear</span>
+        <div class="basemap-dock" role="group" aria-label="Map Style">
+          <button type="button" class="bm-btn active" data-bm="roadmap" title="Standard Map View">Real Map</button>
+          <button type="button" class="bm-btn" data-bm="hybrid" title="Satellite View">Satellite</button>
+          <span class="bm-sep" aria-hidden="true"></span>
+          <button type="button" id="btn-street-view" class="sv-toggle-btn" aria-pressed="false"
+            title="Tap any street to inspect 360° Street View">🚶 Street View</button>
         </div>
-        <input type="range" id="timeline-slider" min="0" max="4" value="0" step="1"
-          aria-label="Rain and Flood Forecast Time" />
-        <div class="tl-ticks">
-          <button type="button" class="timeline-tick active" data-step-idx="0">Now</button>
-          <button type="button" class="timeline-tick" data-step-idx="1">In 30m</button>
-          <button type="button" class="timeline-tick" data-step-idx="2">In 1 hr</button>
-          <button type="button" class="timeline-tick" data-step-idx="3">In 2 hrs</button>
-          <button type="button" class="timeline-tick" data-step-idx="4">In 3 hrs</button>
-        </div>
-      </div>
-
-      <div class="basemap-dock" role="group" aria-label="Map Style">
-        <button type="button" class="bm-btn active" data-bm="roadmap" title="Standard Map View">Real Map</button>
-        <button type="button" class="bm-btn" data-bm="hybrid" title="Satellite View">Satellite</button>
-        <span class="bm-sep" aria-hidden="true"></span>
-        <button type="button" id="btn-street-view" class="sv-toggle-btn" aria-pressed="false"
-          title="Tap any street to inspect 360° Street View">🚶 Street View</button>
       </div>
     </div>
-  </div>
+
+    <!-- Floating Thumb-Zone + Report FAB (<= 768px) -->
+    <button type="button" id="btn-mobile-report-fab" class="mobile-report-fab"
+      aria-label="Report Flooding or Blocked Drain">
+      <span>+ Report</span>
+    </button>
+
+    <!-- Mobile Collapsed Bottom Summary Bar (<= 768px Default) -->
+    <section id="mobile-collapsed-bar" class="mobile-collapsed-bar" aria-label="Local Summary">
+      <div class="mobile-sheet-handle" id="btn-mobile-expand-location" aria-hidden="true"></div>
+      <button type="button" id="btn-mobile-summary-loc" class="mobile-summary-loc" title="View location and hospitals">
+        <span id="mobile-summary-dot" class="area-status-dot"></span>
+        <span class="mobile-summary-text">
+          <strong id="mobile-summary-area">T. Nagar</strong>
+          <small id="mobile-summary-sub">Passable • 2 km Safe Zone</small>
+        </span>
+        <span class="mobile-summary-chev" aria-hidden="true">›</span>
+      </button>
+      <div class="mobile-collapsed-actions">
+        <button type="button" id="btn-mobile-safe-hospital" class="mobile-safe-hosp-btn">
+          🏥 Safe Hospital Route
+        </button>
+        <button type="button" id="btn-mobile-pill-forecast" class="mobile-forecast-chip"
+          title="Open 3-hour rain forecast">⏱ 3hr</button>
+      </div>
+    </section>
+  </div><!-- /#view-map -->
+
+  <!-- Sticky Thumb-Zone 3-Tab Mobile Bottom Navigation (<= 768px) -->
+  <nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="Mobile Primary Navigation">
+    <button type="button" class="mob-nav-item is-active" data-mob-tab="map" data-shell-view="map" aria-pressed="true">
+      <span class="mob-nav-icon">🗺️</span>
+      <span class="mob-nav-lbl">Map</span>
+    </button>
+    <button type="button" class="mob-nav-item" data-mob-tab="route" data-shell-view="map" aria-pressed="false">
+      <span class="mob-nav-icon">🧭</span>
+      <span class="mob-nav-lbl">Route</span>
+    </button>
+    <a href="/rewards" class="mob-nav-item" data-mob-tab="rewards" data-shell-view="rewards">
+      <span class="mob-nav-icon">🎁</span>
+      <span class="mob-nav-lbl">Rewards</span>
+    </a>
+  </nav>
+
+  <!-- In-Place Single-Screen App View Overlays (Lazy-Loaded Once, State-Preserved) -->
+  <section id="view-rewards" class="shell-view-overlay" aria-label="2 km Civic Rewards Store" hidden>
+    <div class="shell-view-loader" id="loader-rewards">
+      <span class="pulse-dot"></span> Loading 2 km Civic Rewards Store...
+    </div>
+    <iframe id="frame-rewards" class="shell-portal-frame" title="FloodForge 2 km Rewards Store"
+      data-src="/rewards?embed=1"></iframe>
+  </section>
+
+  <section id="view-research" class="shell-view-overlay" aria-label="Hydrological Research Lab" hidden>
+    <div class="shell-view-loader" id="loader-research">
+      <span class="pulse-dot"></span> Loading Hydrological Research Observatory...
+    </div>
+    <iframe id="frame-research" class="shell-portal-frame" title="FloodForge Hydrological Research Lab"
+      data-src="/research?embed=1"></iframe>
+  </section>
+
+  <section id="view-admin" class="shell-view-overlay" aria-label="Municipal Admin Command Center" hidden>
+    <div class="shell-view-loader" id="loader-admin">
+      <span class="pulse-dot"></span> Loading Municipal Command Center...
+    </div>
+    <iframe id="frame-admin" class="shell-portal-frame" title="FloodForge Municipal Admin Command Center"
+      data-src="/admin?embed=1"></iframe>
+  </section>
 
   <!-- 360° Interactive Street View Modal -->
   <section id="streetview-modal" class="sv-modal" aria-label="360° Street View" hidden>
@@ -640,7 +690,8 @@
           <img src="/img/floodforge-logo.png" alt="FloodForge logo" class="welcome-logo" width="44" height="44" />
           <div>
             <h2 id="welcome-modal-title">Welcome to FloodForge — Hyperlocal Flood Nowcasting &amp; Safe Routing</h2>
-            <p class="welcome-subtitle">Zero-hardware urban flood intelligence combining live satellite weather, street-level drainage hydraulics, and verified community reports.</p>
+            <p class="welcome-subtitle">Zero-hardware urban flood intelligence combining live satellite weather,
+              street-level drainage hydraulics, and verified community reports.</p>
           </div>
         </div>
         <button type="button" id="btn-close-welcome-modal" class="icon-btn" aria-label="Close Overview">×</button>
@@ -650,38 +701,45 @@
         <article class="welcome-feature-card">
           <div class="wf-icon">🌦️</div>
           <h3>Live 3-Hour Cloud &amp; Rain Forecast (0m to +180m)</h3>
-          <p>Tracks real-time spatial cloud movement and steering winds across Chennai so you spot waterlogging before it reaches your street.</p>
+          <p>Tracks real-time spatial cloud movement and steering winds across Chennai so you spot waterlogging before
+            it reaches your street.</p>
         </article>
         <article class="welcome-feature-card">
           <div class="wf-icon">📍</div>
           <h3>2 km Local Safety Zone</h3>
-          <p>Filters nearby drains, shelters, and open hospitals within 2 km of your GPS location for fast, clutter-free navigation.</p>
+          <p>Filters nearby drains, shelters, and open hospitals within 2 km of your GPS location for fast, clutter-free
+            navigation.</p>
         </article>
         <article class="welcome-feature-card">
           <div class="wf-icon">🚑</div>
           <h3>Safe Evacuation &amp; Hospital Routing</h3>
-          <p>Calculates elevation-aware A* routes that steer commuters and ambulances around flooded streets to the nearest accessible hospital.</p>
+          <p>Calculates elevation-aware A* routes that steer commuters and ambulances around flooded streets to the
+            nearest accessible hospital.</p>
         </article>
         <article class="welcome-feature-card">
           <div class="wf-icon">📊</div>
           <h3>Street Telemetry &amp; Map Layers</h3>
-          <p>Toggle Flooded Roads, Local Drains, Hospitals, and Live Clouds—or tap any road to view its Street Telemetry &amp; Hydraulic Audit (MSL Elevation, Inlet Intake, Water Depth, Est. Clearance Time).</p>
+          <p>Toggle Flooded Roads, Local Drains, Hospitals, and Live Clouds—or tap any road to view its Street Telemetry
+            &amp; Hydraulic Audit (MSL Elevation, Inlet Intake, Water Depth, Est. Clearance Time).</p>
         </article>
         <article class="welcome-feature-card">
           <div class="wf-icon">📸</div>
           <h3>On-Site Verified Reporting (Anti-Fraud)</h3>
-          <p>Signed-in citizens within 50 meters of a blocked drain capture a live camera photo (no fake gallery uploads) to alert crews and reroute traffic immediately.</p>
+          <p>Signed-in citizens within 50 meters of a blocked drain capture a live camera photo (no fake gallery
+            uploads) to alert crews and reroute traffic immediately.</p>
         </article>
         <article class="welcome-feature-card">
           <div class="wf-icon">🎁</div>
           <h3>Civic Credits &amp; 2 km Local Shop Rewards</h3>
-          <p>Earn Civic Credits for verified on-site reports and redeem them for named discount coupons at participating shops within 2 km.</p>
+          <p>Earn Civic Credits for verified on-site reports and redeem them for named discount coupons at participating
+            shops within 2 km.</p>
         </article>
       </div>
 
       <div class="welcome-footer">
         <button type="button" id="btn-welcome-continue" class="btn-welcome-secondary">Continue to Live Map</button>
-        <button type="button" id="btn-welcome-start-tour" class="btn-welcome-primary">Start Interactive Step-by-Step Tour</button>
+        <button type="button" id="btn-welcome-start-tour" class="btn-welcome-primary">Start Interactive Step-by-Step
+          Tour</button>
       </div>
     </section>
   </div>
@@ -692,8 +750,15 @@
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/driver.js@1.3.1/dist/driver.js.iife.js"></script>
   <script src="/js/cloudCanvasLayer.js?v=20261222b"></script>
-  <script src="/js/cameraProof.js?v=20261222a"></script>
-  <script type="module" src="/js/app.js?v=20261222a"></script>
+  <script src="/js/cameraProof.js?v=20261223a"></script>
+  <script type="module" src="/js/app.js?v=20261224f"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/static/sw.js', { scope: '/' }).catch(() => { });
+      });
+    }
+  </script>
 </body>
 
 </html>

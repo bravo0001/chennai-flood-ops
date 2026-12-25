@@ -2,6 +2,8 @@ __pycache__/
 *.pyc
 .venv/
 .env
+.pytest_cache/
 cache/
-static/uploads/proofs/*.jpg
+static/uploads/proofs/*
+!static/uploads/proofs/.gitkeep
 southern-zone-latest.osm.pbf

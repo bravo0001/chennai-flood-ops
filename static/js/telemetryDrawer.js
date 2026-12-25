@@ -6,6 +6,8 @@ export class TelemetryDrawer {
     this.onToast = onToast;
 
     this.inspectedRoad = null;
+    this.inspectedManhole = null;
+    this._histCache = new Map();
     this.selectedReportMh = null;
     this.selectedIssueType = 'Waterlogging on Street';
     this.reportCoords = null;
@@ -36,23 +38,44 @@ export class TelemetryDrawer {
     this.closeStreetBtn = document.getElementById('btn-close-street-card');
     this.avoidStreetBtn = document.getElementById('btn-avoid-street');
     this.reportStreetBtn = document.getElementById('btn-report-street-drain');
+    this.mobConfirmBtn = document.getElementById('btn-mob-confirm-mh');
+    this.mobLetterBtn = document.getElementById('btn-mob-gcc-letter');
     this.auditSvBtn = document.getElementById('btn-audit-streetview');
 
     this.closeStreetBtn?.addEventListener('click', () => {
       this.streetCard.hidden = true;
       this.inspectedRoad = null;
+      this.inspectedManhole = null;
       this.mapCtrl.clearSelectedRoad?.();
+      if (window.innerWidth <= 768) {
+        window.floodForgeMobileSheet?.set('collapsed');
+      }
     });
 
     this.avoidStreetBtn?.addEventListener('click', () => {
-      if (this.inspectedRoad) {
-        this.routingCtrl.avoidStreet(this.inspectedRoad);
+      const target = this.inspectedRoad || (this.inspectedManhole ? {
+        name: this.inspectedManhole.street || this.inspectedManhole.id,
+        lat: this.inspectedManhole.lat,
+        lon: this.inspectedManhole.lon,
+      } : null);
+      if (target) {
+        this.routingCtrl.avoidStreet(target);
         this.streetCard.hidden = true;
+        this.inspectedRoad = null;
+        this.inspectedManhole = null;
         this.mapCtrl.clearSelectedRoad?.();
+        if (window.innerWidth <= 768) {
+          window.floodForgeMobileSheet?.set('route');
+        }
       }
     });
 
     this.reportStreetBtn?.addEventListener('click', () => {
+      if (this.inspectedManhole) {
+        const mh = this.inspectedManhole;
+        this.openReportModal(mh, { lat: mh.lat, lon: mh.lon });
+        return;
+      }
       if (!this.inspectedRoad) return;
       this.openReportModal(null, {
         lat: this.inspectedRoad.lat,
@@ -60,6 +83,18 @@ export class TelemetryDrawer {
         streetName: this.inspectedRoad.name,
       });
     });
+
+    this.mobConfirmBtn?.addEventListener('click', () => {
+      const mhId = this.mobConfirmBtn.dataset.mhId;
+      if (mhId) this.confirmManholeIncident(mhId);
+    });
+
+    this.mobLetterBtn?.addEventListener('click', () => {
+      const mhId = this.mobLetterBtn.dataset.mhId;
+      if (mhId) this.openGccLetterModal(mhId);
+    });
+
+    window.addEventListener('resize', () => this._updateHeaderAuthPill(), { passive: true });
 
     this.auditSvBtn?.addEventListener('click', () => {
       if (this.inspectedRoad && window.openFloodForgeStreetView) {
@@ -70,6 +105,9 @@ export class TelemetryDrawer {
     this._initReportModal();
     this._initAuthModal();
     this._initRewardModal();
+    this._initGccLetterModal();
+    this._bindCommunityPopupActions();
+    this.refreshMyActivity();
   }
 
   _initAuthModal() {
@@ -77,7 +115,6 @@ export class TelemetryDrawer {
     this.closeAuthBtn = document.getElementById('btn-close-auth-modal');
     this.demoLoginBtn = document.getElementById('btn-demo-citizen-login');
     this.signInBtn = document.getElementById('btn-citizen-signin');
-    this.logoutBtn = document.getElementById('btn-citizen-logout');
 
     this.closeAuthBtn?.addEventListener('click', () => {
       if (this.authBackdrop) this.authBackdrop.hidden = true;
@@ -112,22 +149,10 @@ export class TelemetryDrawer {
       }
       this._signInCitizen({ citizenId: '', citizenName: fullName, mobile, otp });
     });
-
-    this.logoutBtn?.addEventListener('click', () => {
-      this.citizenSession = null;
-      this.rewardsData = null;
-      try {
-        localStorage.removeItem('floodforge_citizen_session');
-      } catch {}
-      if (this.rewardBackdrop) this.rewardBackdrop.hidden = true;
-      this._updateHeaderAuthPill();
-      this.onToast?.('Signed out of Verified Citizen session');
-    });
   }
 
   _requireCitizenAuth(onAuthed) {
     if (this.citizenSession?.citizen_id) {
-      onAuthed?.();
       return true;
     }
     this.pendingAuthAction = onAuthed || null;
@@ -162,7 +187,8 @@ export class TelemetryDrawer {
         localStorage.setItem('floodforge_citizen_session', JSON.stringify(this.citizenSession));
       } catch {}
       if (this.authBackdrop) this.authBackdrop.hidden = true;
-      await this.refreshRewardsWallet(false);
+      await this.refreshRewardsWallet();
+      await this.refreshMyActivity();
       this.onToast?.(`Verified Citizen signed in as ${this.citizenSession.citizen_name}`);
       const nextFn = this.pendingAuthAction;
       this.pendingAuthAction = null;
@@ -174,13 +200,17 @@ export class TelemetryDrawer {
 
   _updateHeaderAuthPill() {
     if (!this.rewardsPillLabel) return;
+    const isMob = window.innerWidth <= 768;
     if (!this.citizenSession?.citizen_id) {
-      this.rewardsPillLabel.textContent = 'Sign In to Earn';
+      this.rewardsPillLabel.textContent = isMob ? 'Sign In' : 'Sign In to Earn';
       if (this.rewardsNotifyDot) this.rewardsNotifyDot.hidden = true;
       return;
     }
     const avail = Number(this.rewardsData?.citizen?.available_credits ?? 0);
-    this.rewardsPillLabel.textContent = `✓ ${this.citizenSession.citizen_name} • ${avail} Credits`;
+    const firstName = String(this.citizenSession.citizen_name || 'Citizen').trim().split(/\s+/)[0];
+    this.rewardsPillLabel.textContent = isMob
+      ? `✓ ${firstName} · ${avail}c`
+      : `✓ ${this.citizenSession.citizen_name} • ${avail} Credits`;
     if (this.rewardsNotifyDot) this.rewardsNotifyDot.hidden = avail <= 0;
   }
 
@@ -236,72 +266,26 @@ export class TelemetryDrawer {
     this.rewardsWalletBtn = document.getElementById('btn-rewards-wallet');
     this.rewardsNotifyDot = document.getElementById('rewards-notify-dot');
     this.rewardsPillLabel = document.getElementById('rewards-pill-label');
-    this.rewardBackdrop = document.getElementById('civic-reward-backdrop');
-    this.closeRewardBtn = document.getElementById('btn-close-reward-modal');
-    this.walletCitizenBadge = document.getElementById('wallet-citizen-badge');
-    this.walletPointsBadge = document.getElementById('wallet-points-badge');
-    this.walletCountsMeta = document.getElementById('wallet-counts-meta');
-    this.tabStoreBtn = document.getElementById('btn-tab-store');
-    this.tabVouchersBtn = document.getElementById('btn-tab-vouchers');
-    this.tabStorePanel = document.getElementById('tab-reward-store');
-    this.tabVouchersPanel = document.getElementById('tab-reward-vouchers');
-    this.walletVouchersList = document.getElementById('wallet-vouchers-list');
-    this.walletPartnersList = document.getElementById('wallet-partners-list');
-    this.walletLedgerList = document.getElementById('wallet-ledger-list');
 
     this.rewardsWalletBtn?.addEventListener('click', () => {
-      if (!this._requireCitizenAuth(() => this.openRewardsWallet())) return;
-      this.openRewardsWallet();
+      const u = this.mapCtrl?.userLocation || { lat: 13.0418, lon: 80.2341, label: 'T. Nagar' };
+      const qs = new URLSearchParams({
+        lat: Number(u.lat).toFixed(5),
+        lon: Number(u.lon).toFixed(5),
+        area: (u.label || 'T. Nagar').split(',')[0].trim(),
+      });
+      if (window.floodForgeAppShell) {
+        window.floodForgeAppShell.switchView('rewards', { query: qs.toString() });
+        return;
+      }
+      window.location.href = `/rewards?${qs.toString()}`;
     });
-    this.closeRewardBtn?.addEventListener('click', () => {
-      if (this.rewardBackdrop) this.rewardBackdrop.hidden = true;
-    });
-    this.rewardBackdrop?.addEventListener('click', e => {
-      if (e.target === this.rewardBackdrop) this.rewardBackdrop.hidden = true;
-    });
-
-    this.tabStoreBtn?.addEventListener('click', () => this.switchWalletTab('store'));
-    this.tabVouchersBtn?.addEventListener('click', () => this.switchWalletTab('vouchers'));
 
     this._updateHeaderAuthPill();
-    this.refreshRewardsWallet(false);
+    this.refreshRewardsWallet();
   }
 
-  switchWalletTab(tab) {
-    this.activeWalletTab = tab === 'vouchers' ? 'vouchers' : 'store';
-    const isStore = this.activeWalletTab === 'store';
-    this.tabStoreBtn?.classList.toggle('active', isStore);
-    this.tabVouchersBtn?.classList.toggle('active', !isStore);
-    this.tabStoreBtn?.setAttribute('aria-selected', String(isStore));
-    this.tabVouchersBtn?.setAttribute('aria-selected', String(!isStore));
-    if (this.tabStorePanel) this.tabStorePanel.hidden = !isStore;
-    if (this.tabVouchersPanel) this.tabVouchersPanel.hidden = isStore;
-  }
-
-  _esc(val) {
-    return String(val ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
-
-  _formatExpiry(expiresAtTs) {
-    if (!expiresAtTs) return '72h validity';
-    const secLeft = Math.max(0, Math.round(expiresAtTs - Date.now() / 1000));
-    const hrs = Math.floor(secLeft / 3600);
-    const mins = Math.floor((secLeft % 3600) / 60);
-    return secLeft <= 0 ? 'Expired' : `Expires in ${hrs}h ${mins}m`;
-  }
-
-  async openRewardsWallet(tab = 'store') {
-    if (!this._requireCitizenAuth(() => this.openRewardsWallet(tab))) return;
-    this.switchWalletTab(tab);
-    if (this.rewardBackdrop) this.rewardBackdrop.hidden = false;
-    await this.refreshRewardsWallet(false);
-  }
-
-  async refreshRewardsWallet(openAfter = false) {
+  async refreshRewardsWallet() {
     if (!this.citizenSession?.citizen_id) {
       this._updateHeaderAuthPill();
       return;
@@ -316,222 +300,9 @@ export class TelemetryDrawer {
       });
       const data = await fetch(`/api/rewards/store?${qs.toString()}`).then(r => r.json());
       this.rewardsData = data;
-      this._renderRewardsWallet(data);
-      if (openAfter && this.rewardBackdrop) {
-        this.rewardBackdrop.hidden = false;
-      }
+      this._updateHeaderAuthPill();
     } catch {
       // Non-fatal if server busy
-    }
-  }
-
-  _renderRewardsWallet(data) {
-    const cit = data?.citizen || {};
-    const avail = Number(cit.available_credits || 0);
-    const pending = Number(cit.pending_credits || 0);
-
-    this._updateHeaderAuthPill();
-    if (this.walletCitizenBadge) {
-      this.walletCitizenBadge.textContent = `✓ ${(cit.citizen_name || this.citizenSession?.citizen_name || 'CITIZEN').toUpperCase()} • VERIFIED CITIZEN`;
-    }
-    if (this.walletPointsBadge) this.walletPointsBadge.textContent = `Available: ${avail} Credits`;
-    if (this.walletCountsMeta) this.walletCountsMeta.textContent = `Pending: ${pending} Credits`;
-
-    const areaName = (this.mapCtrl.userLocation?.label || 'T. Nagar, Chennai').split(',')[0].trim();
-    const subEl = document.getElementById('reward-zone-sub');
-    if (subEl) subEl.textContent = `Redeem Civic Credits at verified partner shops within 2 km of ${areaName}:`;
-
-    // Tab 1: 2 km Neighborhood Reward Store
-    if (this.walletPartnersList) {
-      const partners = data?.partners || [];
-      this.walletPartnersList.innerHTML = partners.length
-        ? partners.map(p => {
-            const cost = Number(p.credit_cost || 50);
-            const short = Math.max(0, cost - avail);
-            const canAfford = avail >= cost;
-            return `
-              <li class="store-offer-card">
-                <div class="store-offer-top">
-                  <div>
-                    <strong>${this._esc(p.offer_title)}</strong>
-                    <small>${this._esc(p.shop_name)} · ${p.distance_km} km away</small>
-                  </div>
-                  <span class="credit-cost-pill mono">${cost} Credits</span>
-                </div>
-                <div class="store-terms">${this._esc(p.terms || '')}</div>
-                <button type="button" class="btn-store-redeem" data-partner-redeem="${this._esc(p.id)}" ${canAfford ? '' : 'disabled'}>
-                  ${canAfford ? `Redeem for ${cost} Credits` : `Need ${short} more credits`}
-                </button>
-              </li>
-            `;
-          }).join('')
-        : `<li class="empty-msg">Move your 2 km zone into Central Chennai / T. Nagar to browse partner offers.</li>`;
-
-      this.walletPartnersList.querySelectorAll('[data-partner-redeem]').forEach(btn => {
-        btn.addEventListener('click', () => this.redeemStoreOffer(btn.dataset.partnerRedeem, btn));
-      });
-    }
-
-    // Tab 2: My Named Vouchers & Credit Activity Ledger
-    if (this.walletVouchersList) {
-      const vouchers = data?.vouchers || [];
-      if (!vouchers.length) {
-        this.walletVouchersList.innerHTML = `<div class="empty-msg">No vouchers redeemed yet. Earn +50 Civic Credits per verified report and redeem in the 2 km Store.</div>`;
-      } else {
-        this.walletVouchersList.innerHTML = vouchers.slice(0, 8).map(v => {
-          const st = (v.status || 'ACTIVE').toUpperCase();
-          const code = v.voucher_code || '';
-          const revealed = this.revealedVoucherCodes.has(code);
-          const distLabel = v.distance_km != null ? `${v.distance_km} km away` : 'Within 2 km';
-          const badgeCls = st === 'USED' ? 'redeemed' : 'unlocked';
-
-          return `
-            <div class="scratch-card is-${badgeCls}">
-              <div class="sc-head">
-                <div>
-                  <div class="sc-shop">${this._esc(v.shop_name)} (${this._esc(distLabel)})</div>
-                  <div class="sc-offer">${this._esc(v.offer_title)}</div>
-                </div>
-                <span class="sc-status-badge ${badgeCls}">${st}</span>
-              </div>
-              <div class="sc-meta">Issued to: <b>${this._esc(v.issued_to)} • Verified Citizen</b> · ${this._esc(v.terms || '')}</div>
-              ${st === 'ACTIVE'
-                ? `<div class="scratch-surface">
-                    ${revealed
-                      ? `<div class="scratch-revealed-body">
-                          <div>
-                            <div class="sc-code mono">${this._esc(code)}</div>
-                            <div class="sc-expiry">${this._esc(this._formatExpiry(v.expires_at_ts))}</div>
-                          </div>
-                          <button type="button" class="text-link-btn" data-copy-code="${this._esc(code)}">Copy</button>
-                        </div>
-                        <div class="sc-actions" style="padding:7px 11px;border-top:1px solid rgba(180,83,9,0.18);">
-                          <span class="sc-meta">Show at shop counter</span>
-                          <button type="button" class="btn-redeem-shop" data-use-voucher="${this._esc(code)}">Show at Shop / Mark Used</button>
-                        </div>`
-                      : `<button type="button" class="scratch-cover-btn" data-reveal-code="${this._esc(code)}">✨ Tap to Reveal Voucher Code</button>`
-                    }
-                  </div>`
-                : `<div class="sc-meta">Coupon <b class="mono">${this._esc(code)}</b> marked USED · ${this._esc(v.used_at || '')}</div>`
-              }
-            </div>
-          `;
-        }).join('');
-
-        this.walletVouchersList.querySelectorAll('[data-reveal-code]').forEach(btn => {
-          btn.addEventListener('click', () => {
-            const c = btn.dataset.revealCode;
-            if (!c) return;
-            this.revealedVoucherCodes.add(c);
-            try {
-              localStorage.setItem('ff_revealed_vouchers', JSON.stringify(Array.from(this.revealedVoucherCodes)));
-            } catch {}
-            this._renderRewardsWallet(this.rewardsData);
-          });
-        });
-
-        this.walletVouchersList.querySelectorAll('[data-copy-code]').forEach(btn => {
-          btn.addEventListener('click', () => {
-            const c = btn.dataset.copyCode;
-            navigator.clipboard?.writeText(c).catch(() => {});
-            this.onToast?.(`Voucher ${c} copied!`);
-          });
-        });
-
-        this.walletVouchersList.querySelectorAll('[data-use-voucher]').forEach(btn => {
-          btn.addEventListener('click', () => this.useVoucherAtShop(btn.dataset.useVoucher, btn));
-        });
-      }
-    }
-
-    if (this.walletLedgerList) {
-      const ledger = data?.ledger || [];
-      this.walletLedgerList.innerHTML = ledger.length
-        ? ledger.slice(0, 8).map(e => {
-            const isCred = e.status === 'CREDITED';
-            return `
-              <li class="ledger-item">
-                <div>
-                  <b>${this._esc(e.manhole_id)}</b> · ${this._esc(e.street || 'Chennai Street')}
-                  <small>${isCred ? `Verified & Credited · ${this._esc(e.credited_at || '')}` : `Pending Municipal Verification · ${this._esc(e.created_at || '')}`}</small>
-                </div>
-                <span class="ledger-pts mono ${isCred ? 'credited' : 'pending'}">+${e.credits} ${isCred ? 'Credited' : 'Pending'}</span>
-              </li>
-            `;
-          }).join('')
-        : `<li class="empty-msg">Report an on-site blocked drain with live camera proof to earn +50 Civic Credits.</li>`;
-    }
-  }
-
-  async redeemStoreOffer(partnerId, btnEl) {
-    if (!this._requireCitizenAuth(() => this.redeemStoreOffer(partnerId))) return;
-    if (btnEl) {
-      btnEl.disabled = true;
-      btnEl.textContent = 'Redeeming...';
-    }
-    const u = this.mapCtrl.userLocation || { lat: 13.0418, lon: 80.2341 };
-    try {
-      const resp = await fetch('/api/rewards/redeem', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          citizen_id: this.citizenSession.citizen_id,
-          citizen_name: this.citizenSession.citizen_name,
-          partner_id: partnerId,
-          lat: u.lat,
-          lon: u.lon,
-        }),
-      });
-      const res = await resp.json();
-      if (!resp.ok) {
-        this.onToast?.(res.message || 'Unable to redeem offer');
-        await this.refreshRewardsWallet(false);
-        return;
-      }
-      if (res.voucher?.voucher_code) {
-        this.revealedVoucherCodes.add(res.voucher.voucher_code);
-        try {
-          localStorage.setItem('ff_revealed_vouchers', JSON.stringify(Array.from(this.revealedVoucherCodes)));
-        } catch {}
-      }
-      this.onToast?.(res.message || '2 km Partner Coupon issued!');
-      this.switchWalletTab('vouchers');
-      await this.refreshRewardsWallet(false);
-    } catch {
-      this.onToast?.('Failed to redeem offer');
-      await this.refreshRewardsWallet(false);
-    }
-  }
-
-  async useVoucherAtShop(code, btnEl) {
-    if (!code) return;
-    if (btnEl) {
-      btnEl.disabled = true;
-      btnEl.textContent = 'Confirming...';
-    }
-    try {
-      const resp = await fetch('/api/rewards/use-voucher', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          voucher_code: code,
-          citizen_id: this.citizenSession?.citizen_id || null,
-        }),
-      });
-      const res = await resp.json();
-      if (!resp.ok) {
-        this.onToast?.(res.message || 'Could not mark voucher used');
-        await this.refreshRewardsWallet(false);
-        return;
-      }
-      this.onToast?.(res.message || `Coupon ${code} marked USED at shop`);
-      await this.refreshRewardsWallet(false);
-    } catch {
-      this.onToast?.('Failed to mark coupon used');
-      if (btnEl) {
-        btnEl.disabled = false;
-        btnEl.textContent = 'Show at Shop / Mark Used';
-      }
     }
   }
 
@@ -716,11 +487,126 @@ export class TelemetryDrawer {
     return 'Expected to stay clear';
   }
 
+  async _fetchCachedHistory(mhId) {
+    if (!mhId) return null;
+    const hit = this._histCache.get(mhId);
+    if (hit && Date.now() - hit.ts < 30000) return hit.data;
+    try {
+      const r = await fetch(`/api/manholes/${encodeURIComponent(mhId)}/history`);
+      if (!r.ok) return null;
+      const data = await r.json();
+      this._histCache.set(mhId, { ts: Date.now(), data });
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  _formatHistoryLine(h, fallbackCount = 0) {
+    const tc = Number(h?.total_complaints ?? fallbackCount ?? 0);
+    if (!tc) return 'No prior drain complaints logged here';
+    const avg = h?.avg_resolution_hours != null ? `${h.avg_resolution_hours} hrs` : 'Pending';
+    return `Reported ${tc} time${tc === 1 ? '' : 's'} • Avg fix: ${avg}`;
+  }
+
+  _findNearestBlockedPin(lat, lon) {
+    const list = this.mapCtrl?.blockedManholes || [];
+    let best = null;
+    let bestD = 0.0022;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      const d = Math.hypot(Number(m.lat) - lat, Number(m.lon) - lon);
+      if (d < bestD) {
+        bestD = d;
+        best = m;
+      }
+    }
+    return best;
+  }
+
+  async inspectManholeMobile(mh, { isResolved = false } = {}) {
+    if (!mh) return;
+    this.inspectedRoad = null;
+    this.inspectedManhole = { ...mh, isResolved };
+    this.mapCtrl.clearSelectedRoad?.();
+    if (this.streetCard) this.streetCard.hidden = false;
+    window.floodForgeMobileSheet?.set('telemetry');
+
+    const confs = Number(mh.confirmations || 1);
+    const isActiveReport = mh.status === 'BLOCKED' || Boolean(mh.report_notes || mh.notes || mh.last_reported);
+    const isVerified = Boolean(mh.verified || mh.community_status === 'COMMUNITY_VERIFIED' || confs >= 3);
+
+    const nameEl = document.getElementById('mob-audit-name');
+    const subEl = document.getElementById('mob-audit-sub');
+    const depthEl = document.getElementById('mob-audit-depth');
+    const stEl = document.getElementById('mob-audit-status');
+    const histEl = document.getElementById('mob-audit-history');
+
+    if (nameEl) nameEl.textContent = mh.street ? `${mh.street}` : mh.id;
+    if (subEl) subEl.textContent = mh.id + (mh.report_notes ? ` · ${mh.report_notes}` : '');
+
+    let initDepth = Number(mh.road_depth_cm);
+    if (!Number.isFinite(initDepth)) initDepth = 0;
+    if (depthEl) depthEl.textContent = `${initDepth.toFixed(1)} cm`;
+
+    if (stEl) {
+      if (isResolved) {
+        stEl.className = 'status-badge drained';
+        stEl.textContent = 'Resolved';
+      } else if (isVerified) {
+        stEl.className = 'status-badge flooded';
+        stEl.textContent = `Verified (${confs})`;
+      } else if (isActiveReport) {
+        stEl.className = 'status-badge flooded';
+        stEl.textContent = `Blocked (${confs}/3)`;
+      } else {
+        stEl.className = 'status-badge drained';
+        stEl.textContent = 'Drain Clear';
+      }
+    }
+
+    if (histEl) {
+      histEl.textContent = this._formatHistoryLine(mh, isActiveReport ? 1 : 0);
+    }
+
+    if (this.mobConfirmBtn) {
+      const showConf = isActiveReport && !isResolved;
+      this.mobConfirmBtn.hidden = !showConf;
+      this.mobConfirmBtn.dataset.mhId = mh.id;
+      this.mobConfirmBtn.textContent = `👍 I See This Too (${confs})`;
+    }
+    if (this.mobLetterBtn) {
+      const showLet = isVerified && !isResolved;
+      this.mobLetterBtn.hidden = !showLet;
+      this.mobLetterBtn.dataset.mhId = mh.id;
+    }
+
+    const mhKey = mh.id;
+    const [hist, rd] = await Promise.all([
+      this._fetchCachedHistory(mhKey),
+      fetch(`/api/road-depth?lat=${Number(mh.lat).toFixed(6)}&lon=${Number(mh.lon).toFixed(6)}`)
+        .then(r => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]);
+
+    if (this.inspectedManhole?.id !== mhKey) return;
+    if (hist && histEl) {
+      histEl.textContent = this._formatHistoryLine(hist, isActiveReport ? 1 : 0);
+    }
+    if (rd && Number.isFinite(Number(rd.depth_cm)) && depthEl) {
+      depthEl.textContent = `${Number(rd.depth_cm).toFixed(1)} cm`;
+    }
+  }
+
   updateStreetAudit(info, openCard = false, fromRefresh = false) {
     if (!openCard) return;
     if (fromRefresh && this.streetCard?.hidden) return;
     this.inspectedRoad = info;
+    this.inspectedManhole = null;
     if (this.streetCard) this.streetCard.hidden = false;
+    if (!fromRefresh && window.innerWidth <= 768) {
+      window.floodForgeMobileSheet?.set('telemetry');
+    }
 
     const d = Number(info.depth_cm || 0);
     const elev = Number(info.elevation_msl ?? 4.0);
@@ -759,14 +645,57 @@ export class TelemetryDrawer {
       statusEl.textContent = 'Clear (<1.5cm)';
     }
 
+    // Populate plain-English mobile telemetry card + nearby complaint history
+    const mName = document.getElementById('mob-audit-name');
+    const mSub = document.getElementById('mob-audit-sub');
+    const mDepth = document.getElementById('mob-audit-depth');
+    const mStatus = document.getElementById('mob-audit-status');
+    const mHist = document.getElementById('mob-audit-history');
+
+    if (mName) mName.textContent = info.name || 'Urban Corridor';
+    if (mDepth) mDepth.textContent = `${d.toFixed(1)} cm`;
+    if (mStatus) {
+      mStatus.className = statusEl.className;
+      mStatus.textContent = d > 7.0 ? 'Flooded (>7cm)' : (d >= 1.5 ? 'Caution' : 'Clear');
+    }
+    if (mSub) {
+      mSub.textContent = this._plainWaterDesc(d);
+    }
+
+    const nearBlocked = this._findNearestBlockedPin(info.lat, info.lon);
+    if (this.mobConfirmBtn) {
+      this.mobConfirmBtn.hidden = !nearBlocked;
+      if (nearBlocked) {
+        const c = Number(nearBlocked.confirmations || 1);
+        this.mobConfirmBtn.dataset.mhId = nearBlocked.id;
+        this.mobConfirmBtn.textContent = `👍 I See This Too (${c})`;
+      }
+    }
+    if (this.mobLetterBtn) {
+      const isVer = nearBlocked && Boolean(nearBlocked.verified || nearBlocked.community_status === 'COMMUNITY_VERIFIED' || Number(nearBlocked.confirmations || 1) >= 3);
+      this.mobLetterBtn.hidden = !isVer;
+      if (isVer) this.mobLetterBtn.dataset.mhId = nearBlocked.id;
+    }
+
+    if (mHist) {
+      if (nearBlocked) {
+        mHist.textContent = this._formatHistoryLine(nearBlocked, 1);
+        this._fetchCachedHistory(nearBlocked.id).then(h => {
+          if (h && this.inspectedRoad?.lat === info.lat && this.inspectedRoad?.lon === info.lon) {
+            mHist.textContent = this._formatHistoryLine(h, 1);
+          }
+        });
+      } else {
+        mHist.textContent = 'No prior drain complaints logged here';
+      }
+    }
+
     if (this.auditSvBtn) {
       this.auditSvBtn.hidden = !(Number.isFinite(info.lat) && Number.isFinite(info.lon));
     }
   }
 
-  _showCivicRewardCard() {
-    this.refreshRewardsWallet(true);
-  }
+  // Header pill refreshes automatically via refreshRewardsWallet()
 
   async submitCitizenReport() {
     if (!this.capturedProofBase64) {
@@ -826,14 +755,14 @@ export class TelemetryDrawer {
       await this.mapCtrl.loadAdminOverlays();
       this.mapCtrl.fetchNearbyAssets(this.mapCtrl.userLocation.lat, this.mapCtrl.userLocation.lon, this.mapCtrl.radiusMeters);
       this.onDrainageOverride?.();
+      await this.refreshMyActivity();
 
       if (resJson.reward_unlocked) {
-        this.onToast?.('+50 Civic Credits awarded! Open 2 km Reward Store to redeem.');
-        this.switchWalletTab('store');
-        await this.refreshRewardsWallet(true);
+        this.onToast?.('+50 Civic Credits awarded! Open Rewards to redeem.');
+        await this.refreshRewardsWallet();
       } else {
         this.onToast?.('Alert shared with GCC! +50 Civic Credits (Pending Verification).');
-        await this.refreshRewardsWallet(false);
+        await this.refreshRewardsWallet();
       }
     } catch {
       this.onToast?.('Could not submit report right now. Please try again.');
@@ -857,15 +786,19 @@ export class TelemetryDrawer {
     );
 
     sumEl.classList.remove('warn', 'danger');
+    let mobSub = 'Passable • 2 km Zone';
     if (localFlooded.length >= 3) {
       sumEl.classList.add('danger');
       sumEl.textContent = `${localFlooded.length} waterlogged streets reported within 2 km. Use Safe Route to detour.`;
+      mobSub = `${localFlooded.length} flooded streets nearby`;
     } else if (localFlooded.length > 0 || nearBlocked > 0) {
       sumEl.classList.add('warn');
       sumEl.textContent = `Mostly passable. Watch for ${localFlooded.length || nearBlocked} minor waterlogging spot${(localFlooded.length || nearBlocked) === 1 ? '' : 's'} nearby.`;
+      mobSub = `${localFlooded.length || nearBlocked} minor caution spot${(localFlooded.length || nearBlocked) === 1 ? '' : 's'} nearby`;
     } else {
       sumEl.textContent = 'Roads around you are passable. No severe flooding within 2 km.';
     }
+    window.floodForgeMobileSheet?.syncSummary(null, mobSub);
   }
 
   updateNearbyHospitalsCard(data) {
@@ -920,9 +853,233 @@ export class TelemetryDrawer {
           );
         }
         this.routingCtrl.setDestination(h.lat, h.lon, h.name);
+        if (window.innerWidth <= 768) {
+          window.floodForgeMobileSheet?.set('route');
+        }
       });
     });
 
     this.updateLocalSafetySummary();
+  }
+
+  _bindCommunityPopupActions() {
+    document.addEventListener('click', e => {
+      const confBtn = e.target.closest?.('[data-confirm-mh]');
+      if (confBtn) {
+        const mhId = confBtn.dataset.confirmMh;
+        this.mapCtrl.map?.closePopup?.();
+        this.confirmManholeIncident(mhId);
+        return;
+      }
+      const letterBtn = e.target.closest?.('[data-gcc-letter]');
+      if (letterBtn) {
+        const mhId = letterBtn.dataset.gccLetter;
+        this.mapCtrl.map?.closePopup?.();
+        this.openGccLetterModal(mhId);
+        return;
+      }
+      const repBtn = e.target.closest?.('[data-report-mh]');
+      if (repBtn) {
+        const mhId = repBtn.dataset.reportMh;
+        const mh = (this.mapCtrl.blockedManholes || []).find(m => m.id === mhId);
+        this.mapCtrl.map?.closePopup?.();
+        if (mh) this.openReportModal(mh, { lat: mh.lat, lon: mh.lon });
+      }
+    });
+  }
+
+  async confirmManholeIncident(mhId) {
+    if (!mhId) return;
+    if (!this._requireCitizenAuth(() => this.confirmManholeIncident(mhId))) return;
+    try {
+      const resp = await fetch(`/api/manhole/${encodeURIComponent(mhId)}/confirm`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          citizen_id: this.citizenSession.citizen_id,
+          citizen_name: this.citizenSession.citizen_name,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || data.status === 'error') {
+        this.onToast?.(data.message || 'Unable to confirm this report');
+        return;
+      }
+      this.onToast?.(data.message || 'Confirmation recorded');
+      await this.mapCtrl.loadAdminOverlays();
+      this.mapCtrl.fetchNearbyAssets(this.mapCtrl.userLocation.lat, this.mapCtrl.userLocation.lon, this.mapCtrl.radiusMeters);
+      await this.refreshMyActivity();
+      await this.refreshRewardsWallet();
+    } catch {
+      this.onToast?.('Could not submit confirmation right now');
+    }
+  }
+
+  async refreshMyActivity() {
+    const listEl = document.getElementById('list-my-activity');
+    const countEl = document.getElementById('my-activity-count');
+    if (!listEl) return;
+    if (!this.citizenSession?.citizen_id) {
+      if (countEl) countEl.textContent = 'Sign in required';
+      listEl.innerHTML = `<li class="empty-msg">Sign in to view your submitted drain reports, verification status, and rejections.</li>`;
+      return;
+    }
+    try {
+      const res = await fetch(`/api/citizen/activity?citizen_id=${encodeURIComponent(this.citizenSession.citizen_id)}`).then(r => r.json());
+      const items = res?.activities || [];
+      if (countEl) countEl.textContent = `${items.length} report${items.length === 1 ? '' : 's'}`;
+      if (!items.length) {
+        listEl.innerHTML = `<li class="empty-msg">No drain reports submitted yet. Tap "+ Report Flooding" when near a blocked drain.</li>`;
+        return;
+      }
+      const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      listEl.innerHTML = items.map(item => {
+        const st = item.status || 'PENDING';
+        const badgeCls = st === 'COMMUNITY_VERIFIED' ? 'verified' : (st === 'RESOLVED' ? 'resolved' : (st === 'REJECTED' ? 'rejected' : 'pending'));
+        const badgeLbl = st === 'COMMUNITY_VERIFIED' ? `✓ Verified (${item.confirmations || 3})` : st;
+        const rejectBox = st === 'REJECTED' && item.rejection_reason
+          ? `<div class="act-reject-reason">Rejection Reason: ${esc(item.rejection_reason)}</div>`
+          : '';
+        const letterBtn = st === 'COMMUNITY_VERIFIED'
+          ? `<button type="button" class="act-mini-btn act-letter-btn" data-act-letter="${esc(item.id)}">📄 GCC Letter</button>`
+          : '';
+        const delBtn = item.can_delete
+          ? `<button type="button" class="act-mini-btn act-del-btn" data-act-del="${esc(item.id)}">🗑️ Delete</button>`
+          : '';
+        return `
+          <li class="my-activity-item">
+            <div class="act-head">
+              <strong>${esc(item.id)}</strong>
+              <span class="act-status ${badgeCls}">${esc(badgeLbl)}</span>
+            </div>
+            <div class="act-meta">${esc(item.street)} · 👍 ${item.confirmations || 1} backing</div>
+            <div class="act-notes">${esc(item.notes || '')}</div>
+            ${rejectBox}
+            <div class="act-actions">
+              ${letterBtn}
+              ${delBtn}
+            </div>
+          </li>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('[data-act-letter]').forEach(btn => {
+        btn.addEventListener('click', () => this.openGccLetterModal(btn.dataset.actLetter));
+      });
+      listEl.querySelectorAll('[data-act-del]').forEach(btn => {
+        btn.addEventListener('click', () => this.deleteCitizenReport(btn.dataset.actDel));
+      });
+    } catch {
+      listEl.innerHTML = `<li class="empty-msg">Could not load your activity right now.</li>`;
+    }
+  }
+
+  async deleteCitizenReport(mhId) {
+    if (!mhId || !this.citizenSession?.citizen_id) return;
+    try {
+      const resp = await fetch(`/api/manhole/${encodeURIComponent(mhId)}?citizen_id=${encodeURIComponent(this.citizenSession.citizen_id)}`, {
+        method: 'DELETE',
+      });
+      const data = await resp.json();
+      if (!resp.ok || data.status === 'error') {
+        this.onToast?.(data.message || 'Unable to delete report');
+        return;
+      }
+      this.onToast?.(`Removed report ${mhId}`);
+      await this.mapCtrl.loadAdminOverlays();
+      this.mapCtrl.fetchNearbyAssets(this.mapCtrl.userLocation.lat, this.mapCtrl.userLocation.lon, this.mapCtrl.radiusMeters);
+      this.onDrainageOverride?.();
+      await this.refreshMyActivity();
+    } catch {
+      this.onToast?.('Could not delete report right now');
+    }
+  }
+
+  _initGccLetterModal() {
+    this.gccBackdrop = document.getElementById('gcc-letter-backdrop');
+    this.closeGccBtn = document.getElementById('btn-close-gcc-letter');
+    this.copyGccBtn = document.getElementById('btn-copy-gcc-letter');
+    this.emailGccLink = document.getElementById('btn-email-gcc-letter');
+    this.gccTextarea = document.getElementById('gcc-letter-textarea');
+    this.gccMetaEl = document.getElementById('gcc-letter-meta');
+
+    this.closeGccBtn?.addEventListener('click', () => {
+      if (this.gccBackdrop) this.gccBackdrop.hidden = true;
+    });
+    this.gccBackdrop?.addEventListener('click', e => {
+      if (e.target === this.gccBackdrop) this.gccBackdrop.hidden = true;
+    });
+    this.copyGccBtn?.addEventListener('click', async () => {
+      const txt = this.gccTextarea?.value || '';
+      if (!txt) return;
+      try {
+        await navigator.clipboard.writeText(txt);
+        this.onToast?.('Official GCC complaint letter copied to clipboard');
+      } catch {
+        this.gccTextarea?.select?.();
+        document.execCommand?.('copy');
+        this.onToast?.('Letter selected/copied');
+      }
+    });
+  }
+
+  async openGccLetterModal(mhId) {
+    if (!mhId || !this.gccBackdrop) return;
+    this.gccBackdrop.hidden = false;
+    if (this.gccTextarea) this.gccTextarea.value = 'Preparing official GCC Stormwater Drainage letter...';
+
+    try {
+      const detail = await fetch(`/api/manholes/${encodeURIComponent(mhId)}`).then(r => r.json());
+      const street = detail.street || 'Chennai Public Road';
+      const lat = Number(detail.lat || 13.0418).toFixed(6);
+      const lon = Number(detail.lon || 80.2341).toFixed(6);
+      const wardTxt = detail.ward_id ? `Ward #${detail.ward_id} (${detail.zone_name || 'GCC Zone'})` : (detail.zone_name || 'Greater Chennai Corporation Zone Office');
+      let depthCm = Number(detail.road_depth_cm ?? 0);
+      if (!Number.isFinite(depthCm) || depthCm === 0) {
+        try {
+          const rd = await fetch(`/api/road-depth?lat=${lat}&lon=${lon}`).then(r => r.json());
+          if (rd && Number.isFinite(Number(rd.depth_cm))) depthCm = Number(rd.depth_cm);
+        } catch {}
+      }
+      const confs = Number(detail.confirmations || 1);
+      const ts = detail.last_reported || new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
+
+      if (this.gccMetaEl) {
+        this.gccMetaEl.textContent = `${wardTxt} • ${confs} Citizen Confirmations`;
+      }
+
+      const subject = `Urgent Desilting Request: Community-Verified Blocked Drain ${mhId} (${street})`;
+      const body = [
+        `To,`,
+        `The Executive Engineer / Assistant Engineer,`,
+        `Stormwater Drainage Department (SWD),`,
+        `Greater Chennai Corporation — ${wardTxt}.`,
+        ``,
+        `Subject: ${subject}`,
+        ``,
+        `Respected Sir/Madam,`,
+        ``,
+        `We, the residents verified through FloodForge Civic Telemetry, request urgent inspection and desilting/clearance of a community-verified stormwater drain blockage:`,
+        ``,
+        `• Manhole / Drain ID: ${mhId}`,
+        `• Street / Location: ${street}`,
+        `• GPS Coordinates: ${lat}, ${lon}`,
+        `• Estimated Surface Flood Depth: ${depthCm.toFixed(1)} cm`,
+        `• Citizen Confirmations: ${confs} verified residents`,
+        `• Timestamp Reported: ${ts}`,
+        `• Reported Issue: ${detail.report_notes || 'Stormwater inlet choked / waterlogging hazard'}`,
+        ``,
+        `Immediate clearance will prevent surface water stagnation along this corridor and keep emergency vehicle routes passable.`,
+        ``,
+        `Submitted via FloodForge Citizen Telemetry (${this.citizenSession?.citizen_name || 'Verified Citizen'})`,
+      ].join('\n');
+
+      if (this.gccTextarea) this.gccTextarea.value = body;
+      if (this.emailGccLink) {
+        this.emailGccLink.href = `mailto:swd@chennaicorporation.gov.in?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+      }
+    } catch {
+      if (this.gccTextarea) this.gccTextarea.value = 'Unable to load drain telemetry for letter drafting.';
+    }
   }
 }

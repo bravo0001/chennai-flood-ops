@@ -8,6 +8,8 @@ import re
 import time
 from datetime import datetime
 
+from services.photo_privacy import scrub_photo_privacy
+
 INCIDENTS_FILE = "manhole_incidents.json"
 OVERRIDES_FILE = "manhole_overrides.json"
 PROOFS_DIR = os.path.join("static", "uploads", "proofs")
@@ -198,6 +200,14 @@ class ManholeManager:
 
         incident = self.incidents.get(mh_id)
         if incident and incident.get("status") == "BLOCKED":
+            confs = int(incident.get("confirmations", 1) or 1)
+            c_by = list(incident.get("confirmed_by") or [])
+            if incident.get("reporter_id") and incident["reporter_id"] not in c_by:
+                c_by.insert(0, incident["reporter_id"])
+            confs = max(confs, len(c_by)) if c_by else confs
+            comm_status = incident.get("community_status") or (
+                "COMMUNITY_VERIFIED" if (incident.get("verified") or confs >= 3) else "PENDING"
+            )
             payload = {
                 "id": mh_id,
                 "lat": lat,
@@ -205,8 +215,12 @@ class ManholeManager:
                 "street": street_name,
                 "elevation_msl": elev,
                 "status": "BLOCKED",
+                "community_status": comm_status,
+                "confirmations": confs,
+                "confirmed_by": c_by,
+                "rejection_reason": incident.get("rejection_reason", ""),
                 "last_reported": incident.get("timestamp", ""),
-                "verified": bool(incident.get("verified", False)),
+                "verified": bool(incident.get("verified", False) or comm_status == "COMMUNITY_VERIFIED"),
                 "has_image": bool(incident.get("before_photo_url") or incident.get("image_url")),
                 "report_notes": incident.get("notes", ""),
                 "reporter_id": incident.get("reporter_id", ""),
@@ -220,8 +234,10 @@ class ManholeManager:
                 payload["before_photo_url"] = img
                 if incident.get("after_photo_url"):
                     payload["after_photo_url"] = incident.get("after_photo_url")
+            hist_stats = self._compute_history_stats(incident)
+            payload.update(hist_stats)
             return payload
-        return {
+        out = {
             "id": mh_id,
             "lat": lat,
             "lon": lon,
@@ -229,11 +245,22 @@ class ManholeManager:
             "elevation_msl": elev,
             "status": "CLEAN",
         }
+        if incident:
+            out.update(self._compute_history_stats(incident))
+        return out
 
     def _serialize_custom_manhole(self, item, include_image=False):
         mh_id = item["id"]
         incident = self.incidents.get(mh_id)
         if incident and incident.get("status") == "BLOCKED":
+            confs = int(incident.get("confirmations", 1) or 1)
+            c_by = list(incident.get("confirmed_by") or [])
+            if incident.get("reporter_id") and incident["reporter_id"] not in c_by:
+                c_by.insert(0, incident["reporter_id"])
+            confs = max(confs, len(c_by)) if c_by else confs
+            comm_status = incident.get("community_status") or (
+                "COMMUNITY_VERIFIED" if (incident.get("verified") or confs >= 3) else "PENDING"
+            )
             payload = {
                 "id": mh_id,
                 "lat": item["lat"],
@@ -241,9 +268,13 @@ class ManholeManager:
                 "street": item.get("street", "Custom Municipal Inlet"),
                 "elevation_msl": item.get("elevation_msl", 4.0),
                 "status": "BLOCKED",
+                "community_status": comm_status,
+                "confirmations": confs,
+                "confirmed_by": c_by,
+                "rejection_reason": incident.get("rejection_reason", ""),
                 "is_custom": True,
                 "last_reported": incident.get("timestamp", ""),
-                "verified": bool(incident.get("verified", False)),
+                "verified": bool(incident.get("verified", False) or comm_status == "COMMUNITY_VERIFIED"),
                 "has_image": bool(incident.get("before_photo_url") or incident.get("image_url")),
                 "report_notes": incident.get("notes", ""),
                 "reporter_id": incident.get("reporter_id", ""),
@@ -257,8 +288,9 @@ class ManholeManager:
                 payload["before_photo_url"] = img
                 if incident.get("after_photo_url"):
                     payload["after_photo_url"] = incident.get("after_photo_url")
+            payload.update(self._compute_history_stats(incident))
             return payload
-        return {
+        out = {
             "id": mh_id,
             "lat": item["lat"],
             "lon": item["lon"],
@@ -267,6 +299,9 @@ class ManholeManager:
             "status": "CLEAN",
             "is_custom": True,
         }
+        if incident:
+            out.update(self._compute_history_stats(incident))
+        return out
 
     def get_manhole_details(self, mh_id):
         if mh_id in self.removed_manholes:
@@ -476,6 +511,7 @@ class ManholeManager:
             raw_bytes = base64.b64decode(raw_b64, validate=True)
         except Exception:
             return image_b64 if image_b64.startswith("data:image/") else ""
+        raw_bytes = scrub_photo_privacy(raw_bytes)
         os.makedirs(PROOFS_DIR, exist_ok=True)
         safe_id = re.sub(r"[^A-Za-z0-9_-]", "", str(mh_id)) or "MH"
         fname = f"{safe_id}_{stage}_{int(time.time() * 1000)}.jpg"
@@ -495,6 +531,122 @@ class ManholeManager:
             return None
         return float(self._lats[rec_idx]), float(self._lons[rec_idx]), self._street_pool[self._street_ids[rec_idx]]
 
+    @staticmethod
+    def _parse_ts_epoch(ts_str):
+        if not ts_str or not isinstance(ts_str, str):
+            return None
+        clean = ts_str.replace(" IST", "").strip()
+        for fmt in ("%d %b %Y, %I:%M %p", "%d %b %Y %I:%M %p", "%Y-%m-%d %H:%M:%S"):
+            try:
+                return datetime.strptime(clean, fmt).timestamp()
+            except ValueError:
+                continue
+        return None
+
+    def _get_or_init_history(self, inc):
+        if not inc:
+            return []
+        existing = inc.get("history")
+        if isinstance(existing, list) and existing:
+            return [dict(ev) for ev in existing]
+        events = []
+        rep_ts = inc.get("timestamp", "")
+        if rep_ts or inc.get("notes"):
+            events.append({
+                "event_type": "REPORTED",
+                "timestamp": rep_ts or datetime.now().strftime("%d %b %Y, %I:%M %p IST"),
+                "epoch_s": self._parse_ts_epoch(rep_ts) or round(time.time(), 3),
+                "user_id": str(inc.get("reporter_id") or inc.get("reporter_name") or "citizen"),
+                "notes": str(inc.get("notes") or "Blocked drain reported"),
+            })
+        if inc.get("verified") or inc.get("community_status") == "COMMUNITY_VERIFIED":
+            ver_ts = inc.get("verified_at") or rep_ts
+            events.append({
+                "event_type": "COMMUNITY_VERIFIED",
+                "timestamp": ver_ts,
+                "epoch_s": self._parse_ts_epoch(ver_ts) or round(time.time(), 3),
+                "user_id": "community",
+                "notes": f"{int(inc.get('confirmations', 1) or 1)} confirmations",
+            })
+        if inc.get("status") == "RESOLVED":
+            res_ts = inc.get("resolved_at") or rep_ts
+            events.append({
+                "event_type": "RESOLVED",
+                "timestamp": res_ts,
+                "epoch_s": self._parse_ts_epoch(res_ts) or round(time.time(), 3),
+                "user_id": "gcc_admin",
+                "notes": str(inc.get("resolution_notes") or "Resolved"),
+            })
+        elif inc.get("status") == "REJECTED":
+            rej_ts = inc.get("rejected_at") or rep_ts
+            events.append({
+                "event_type": "REJECTED",
+                "timestamp": rej_ts,
+                "epoch_s": self._parse_ts_epoch(rej_ts) or round(time.time(), 3),
+                "user_id": "gcc_admin",
+                "notes": str(inc.get("rejection_reason") or "Rejected"),
+            })
+        return events
+
+    def _compute_history_stats(self, inc):
+        history = self._get_or_init_history(inc)
+        reported = [ev for ev in history if ev.get("event_type") == "REPORTED"]
+        total_complaints = len(reported)
+        last_reported_at = reported[-1].get("timestamp", "") if reported else (inc.get("timestamp", "") if inc else "")
+
+        durations_hr = []
+        open_rep_epoch = None
+        for ev in history:
+            et = ev.get("event_type")
+            ep = ev.get("epoch_s")
+            if ep is None:
+                ep = self._parse_ts_epoch(ev.get("timestamp", ""))
+            if et == "REPORTED":
+                open_rep_epoch = ep
+            elif et == "RESOLVED" and open_rep_epoch is not None and ep is not None:
+                delta_h = max(0.0, (float(ep) - float(open_rep_epoch)) / 3600.0)
+                durations_hr.append(delta_h)
+                open_rep_epoch = None
+
+        avg_res = round(sum(durations_hr) / len(durations_hr), 2) if durations_hr else None
+        return {
+            "total_complaints": total_complaints,
+            "last_reported_at": last_reported_at,
+            "avg_resolution_hours": avg_res,
+        }
+
+    def get_manhole_history(self, mh_id):
+        coords_info = self.get_manhole_coords(mh_id)
+        if coords_info is None:
+            return None
+        inc = self.incidents.get(mh_id)
+        if not inc:
+            return {
+                "id": mh_id,
+                "street": coords_info[2],
+                "total_complaints": 0,
+                "last_reported_at": "",
+                "avg_resolution_hours": None,
+                "history": [],
+            }
+        history = self._get_or_init_history(inc)
+        stats = self._compute_history_stats(inc)
+        clean_history = [
+            {
+                "event_type": ev.get("event_type", ""),
+                "timestamp": ev.get("timestamp", ""),
+                "user_id": ev.get("user_id", ""),
+                "notes": ev.get("notes", ""),
+            }
+            for ev in history
+        ]
+        return {
+            "id": mh_id,
+            "street": inc.get("street") or coords_info[2],
+            **stats,
+            "history": clean_history,
+        }
+
     def report_blockage(
         self,
         mh_id,
@@ -508,16 +660,34 @@ class ManholeManager:
         citizen_id="",
         citizen_name="",
     ):
+        existing = self.incidents.get(mh_id)
+        history = self._get_or_init_history(existing)
+        now_ts = datetime.now().strftime("%d %b %Y, %I:%M %p IST")
+        now_short = datetime.now().strftime("%d %b %Y, %I:%M %p")
         photo_url = self._save_proof_image(mh_id, "before", image_base64)
         coords_info = self.get_manhole_coords(mh_id)
+        cid = str(citizen_id or "").strip()
+
+        history.append({
+            "event_type": "REPORTED",
+            "timestamp": now_ts,
+            "epoch_s": round(time.time(), 3),
+            "user_id": cid or str(citizen_name or "citizen"),
+            "notes": str(notes or ""),
+        })
+
         incident_data = {
             "id": mh_id,
             "lat": coords_info[0] if coords_info else None,
             "lon": coords_info[1] if coords_info else None,
             "street": coords_info[2] if coords_info else "Urban Corridor",
             "status": "BLOCKED",
+            "community_status": "PENDING",
+            "confirmations": 1,
+            "confirmed_by": [cid] if cid else [],
+            "rejection_reason": "",
             "notes": notes,
-            "reporter_id": str(citizen_id or ""),
+            "reporter_id": cid,
             "reporter_name": str(citizen_name or "Verified Citizen"),
             "image_url": photo_url,
             "before_photo_url": photo_url,
@@ -527,23 +697,28 @@ class ManholeManager:
                 "distance_m": round(float(distance_m), 1) if distance_m is not None else None,
                 "capture_mode": capture_mode,
                 "demo_override": bool(demo_override),
-                "timestamp": datetime.now().strftime("%d %b %Y, %I:%M %p IST"),
+                "timestamp": now_ts,
             },
             "distance_m": round(float(distance_m), 1) if distance_m is not None else None,
             "capture_mode": capture_mode,
             "verified_gps": distance_m is not None and float(distance_m) <= 50.0,
-            "timestamp": datetime.now().strftime("%d %b %Y, %I:%M %p"),
-            "alert_sent_to": "Greater Chennai Corporation (GCC) Stormwater Drainage Dept (SWD)"
+            "timestamp": now_short,
+            "alert_sent_to": "Greater Chennai Corporation (GCC) Stormwater Drainage Dept (SWD)",
+            "history": history,
         }
         self.incidents[mh_id] = incident_data
         self._blocked_ids.add(mh_id)
         self.save_incidents()
+        stats = self._compute_history_stats(incident_data)
 
         return {
             "status": "success",
             "message": f"Alert pushed to GCC Control Room for {mh_id}",
+            "community_status": "PENDING",
+            "confirmations": 1,
             "before_photo_url": photo_url,
             "reward_unlocked": bool(photo_url) and (bool(demo_override) or (distance_m is not None and float(distance_m) <= 50.0)),
+            **stats,
         }
 
     def resolve_blockage(
@@ -558,9 +733,19 @@ class ManholeManager:
         resolution_notes="",
     ):
         existing = self.incidents.get(mh_id) or {}
+        history = self._get_or_init_history(existing)
+        now_ts = datetime.now().strftime("%d %b %Y, %I:%M %p IST")
         after_url = self._save_proof_image(mh_id, "after", proof_image_base64)
         before_url = existing.get("before_photo_url") or existing.get("image_url", "")
-        if after_url or before_url:
+        res_note = resolution_notes or "Drain desilted & flow restored"
+        if existing or after_url or before_url:
+            history.append({
+                "event_type": "RESOLVED",
+                "timestamp": now_ts,
+                "epoch_s": round(time.time(), 3),
+                "user_id": "gcc_admin",
+                "notes": res_note,
+            })
             coords_info = self.get_manhole_coords(mh_id)
             self.incidents[mh_id] = {
                 **existing,
@@ -569,22 +754,21 @@ class ManholeManager:
                 "lon": existing.get("lon") or (coords_info[1] if coords_info else None),
                 "street": existing.get("street") or (coords_info[2] if coords_info else "Urban Corridor"),
                 "status": "RESOLVED",
+                "community_status": "RESOLVED",
                 "before_photo_url": before_url,
                 "after_photo_url": after_url,
-                "resolution_notes": resolution_notes or "Drain desilted & flow restored",
-                "resolved_at": datetime.now().strftime("%d %b %Y, %I:%M %p IST"),
+                "resolution_notes": res_note,
+                "resolved_at": now_ts,
                 "after_meta": {
                     "lat": reporter_lat,
                     "lon": reporter_lon,
                     "distance_m": round(float(distance_m), 1) if distance_m is not None else None,
                     "capture_mode": capture_mode,
                     "demo_override": bool(demo_override),
-                    "timestamp": datetime.now().strftime("%d %b %Y, %I:%M %p IST"),
+                    "timestamp": now_ts,
                 },
+                "history": history,
             }
-            self.save_incidents()
-        elif mh_id in self.incidents:
-            del self.incidents[mh_id]
             self.save_incidents()
         self._blocked_ids.discard(mh_id)
 
@@ -596,17 +780,191 @@ class ManholeManager:
         }
 
     def verify_manhole(self, mh_id):
+        now_ts = datetime.now().strftime("%d %b %Y, %I:%M %p IST")
         if mh_id in self.incidents:
-            self.incidents[mh_id]["verified"] = True
-            self.incidents[mh_id]["status"] = "BLOCKED"
-            self.incidents[mh_id]["verified_at"] = datetime.now().strftime("%d %b %Y, %I:%M %p")
+            inc = self.incidents[mh_id]
+            history = self._get_or_init_history(inc)
+            if not inc.get("verified") and inc.get("community_status") != "COMMUNITY_VERIFIED":
+                history.append({
+                    "event_type": "COMMUNITY_VERIFIED",
+                    "timestamp": now_ts,
+                    "epoch_s": round(time.time(), 3),
+                    "user_id": "gcc_admin",
+                    "notes": "Verified via Command Center",
+                })
+            inc["verified"] = True
+            inc["status"] = "BLOCKED"
+            inc["community_status"] = "COMMUNITY_VERIFIED"
+            inc["verified_at"] = datetime.now().strftime("%d %b %Y, %I:%M %p")
+            inc["history"] = history
             self._blocked_ids.add(mh_id)
             self.save_incidents()
             return {"status": "success", "message": f"Verified choke on {mh_id} & recalibrated runoff", "verified": True}
         self.report_blockage(mh_id, "Verified surcharged drain via Command Center", "")
-        self.incidents[mh_id]["verified"] = True
+        inc = self.incidents[mh_id]
+        history = self._get_or_init_history(inc)
+        history.append({
+            "event_type": "COMMUNITY_VERIFIED",
+            "timestamp": now_ts,
+            "epoch_s": round(time.time(), 3),
+            "user_id": "gcc_admin",
+            "notes": "Verified via Command Center",
+        })
+        inc["verified"] = True
+        inc["community_status"] = "COMMUNITY_VERIFIED"
+        inc["history"] = history
         self.save_incidents()
         return {"status": "success", "message": f"Verified choke on {mh_id} & recalibrated runoff", "verified": True}
+
+    def confirm_incident(self, mh_id, citizen_id, citizen_name=""):
+        cid = str(citizen_id or "").strip()
+        if not cid:
+            return 401, {"status": "error", "code": "CITIZEN_AUTH_REQUIRED", "message": "Sign in to confirm this issue."}
+        inc = self.incidents.get(mh_id)
+        if not inc or inc.get("status") != "BLOCKED":
+            return 404, {"status": "error", "code": "INCIDENT_NOT_FOUND", "message": f"No active alert found for {mh_id}."}
+
+        confirmed_by = list(inc.get("confirmed_by") or [])
+        rep_id = str(inc.get("reporter_id") or "").strip()
+        if rep_id and rep_id not in confirmed_by:
+            confirmed_by.insert(0, rep_id)
+
+        if cid in confirmed_by:
+            return 409, {
+                "status": "error",
+                "code": "ALREADY_CONFIRMED",
+                "message": "You have already backed this report.",
+                "confirmations": max(int(inc.get("confirmations", 1) or 1), len(confirmed_by)),
+                "community_status": inc.get("community_status", "PENDING"),
+            }
+
+        history = self._get_or_init_history(inc)
+        now_ts = datetime.now().strftime("%d %b %Y, %I:%M %p IST")
+        confirmed_by.append(cid)
+        new_count = max(int(inc.get("confirmations", 1) or 1) + 1, len(confirmed_by))
+        inc["confirmed_by"] = confirmed_by
+        inc["confirmations"] = new_count
+        history.append({
+            "event_type": "CONFIRMED",
+            "timestamp": now_ts,
+            "epoch_s": round(time.time(), 3),
+            "user_id": cid,
+            "notes": f"Confirmed by {citizen_name or cid}",
+        })
+        if new_count >= 3:
+            was_verified = inc.get("community_status") == "COMMUNITY_VERIFIED"
+            inc["community_status"] = "COMMUNITY_VERIFIED"
+            inc["verified"] = True
+            inc.setdefault("verified_at", datetime.now().strftime("%d %b %Y, %I:%M %p"))
+            if not was_verified:
+                history.append({
+                    "event_type": "COMMUNITY_VERIFIED",
+                    "timestamp": now_ts,
+                    "epoch_s": round(time.time(), 3),
+                    "user_id": "community",
+                    "notes": f"Reached {new_count} citizen confirmations",
+                })
+        else:
+            inc["community_status"] = inc.get("community_status") or "PENDING"
+        inc["history"] = history
+        self.save_incidents()
+
+        return 200, {
+            "status": "success",
+            "id": mh_id,
+            "confirmations": new_count,
+            "confirmed_by": confirmed_by,
+            "community_status": inc["community_status"],
+            "verified": bool(inc.get("verified", False)),
+            "message": (
+                f"Community verified ({new_count} confirmations)! Surfaced to priority GCC queue."
+                if new_count >= 3
+                else f"Confirmed ({new_count}/3 confirmations toward Community Verified)."
+            ),
+        }
+
+    def reject_blockage(self, mh_id, reason="Photo unclear"):
+        inc = self.incidents.get(mh_id)
+        if not inc:
+            return 404, {"status": "error", "message": f"Incident {mh_id} not found"}
+        history = self._get_or_init_history(inc)
+        now_ts = datetime.now().strftime("%d %b %Y, %I:%M %p IST")
+        clean_reason = str(reason or "Outside 50m geofence").strip()
+        inc["status"] = "REJECTED"
+        inc["community_status"] = "REJECTED"
+        inc["verified"] = False
+        inc["rejection_reason"] = clean_reason
+        inc["rejected_at"] = now_ts
+        history.append({
+            "event_type": "REJECTED",
+            "timestamp": now_ts,
+            "epoch_s": round(time.time(), 3),
+            "user_id": "gcc_admin",
+            "notes": clean_reason,
+        })
+        inc["history"] = history
+        self._blocked_ids.discard(mh_id)
+        self.save_incidents()
+        return 200, {
+            "status": "success",
+            "id": mh_id,
+            "community_status": "REJECTED",
+            "rejection_reason": inc["rejection_reason"],
+            "message": f"Rejected {mh_id}: {inc['rejection_reason']}",
+        }
+
+    def delete_incident_by_citizen(self, mh_id, citizen_id):
+        cid = str(citizen_id or "").strip()
+        if not cid:
+            return 401, {"status": "error", "message": "Citizen sign-in required"}
+        inc = self.incidents.get(mh_id)
+        if not inc:
+            return 404, {"status": "error", "message": f"Report {mh_id} not found"}
+        if str(inc.get("reporter_id") or "").strip() != cid:
+            return 403, {"status": "error", "message": "Only the original reporter can delete this submission"}
+        comm_status = inc.get("community_status") or ("RESOLVED" if inc.get("status") == "RESOLVED" else ("COMMUNITY_VERIFIED" if inc.get("verified") else "PENDING"))
+        if comm_status in ("RESOLVED", "COMMUNITY_VERIFIED"):
+            return 400, {"status": "error", "message": "Verified or resolved reports cannot be deleted"}
+        del self.incidents[mh_id]
+        self._blocked_ids.discard(mh_id)
+        self.save_incidents()
+        return 200, {"status": "success", "id": mh_id, "message": f"Deleted unverified report {mh_id}"}
+
+    def get_citizen_activity(self, citizen_id):
+        cid = str(citizen_id or "").strip()
+        if not cid:
+            return []
+        items = []
+        for mh_id, inc in self.incidents.items():
+            rep_id = str(inc.get("reporter_id") or "").strip()
+            c_by = list(inc.get("confirmed_by") or [])
+            if rep_id != cid and cid not in c_by:
+                continue
+            raw_st = inc.get("status", "BLOCKED")
+            confs = int(inc.get("confirmations", 1) or 1)
+            comm_status = inc.get("community_status") or (
+                "RESOLVED" if raw_st == "RESOLVED" else (
+                    "REJECTED" if raw_st == "REJECTED" else (
+                        "COMMUNITY_VERIFIED" if (inc.get("verified") or confs >= 3) else "PENDING"
+                    )
+                )
+            )
+            items.append({
+                "id": mh_id,
+                "lat": inc.get("lat"),
+                "lon": inc.get("lon"),
+                "street": inc.get("street", "Urban Corridor"),
+                "notes": inc.get("notes", ""),
+                "status": comm_status,
+                "rejection_reason": inc.get("rejection_reason", ""),
+                "confirmations": max(confs, len(c_by)) if c_by else confs,
+                "is_owner": rep_id == cid,
+                "can_delete": rep_id == cid and comm_status in ("PENDING", "REJECTED"),
+                "timestamp": inc.get("timestamp", ""),
+                "resolved_at": inc.get("resolved_at", ""),
+                "before_photo_url": inc.get("before_photo_url") or inc.get("image_url", ""),
+            })
+        return list(reversed(items))
 
     def add_manhole(self, lat, lon, street="Custom Municipal Inlet", elevation_msl=4.0, status="CLEAN", notes=""):
         mh_id = f"{MH_CUSTOM_PREFIX}{self._next_custom_seq}"
@@ -702,6 +1060,14 @@ class ManholeManager:
                 detail.pop("image_url", None)
                 blocked_items.append(detail)
 
+        blocked_items.sort(
+            key=lambda x: (
+                1 if (x.get("community_status") == "COMMUNITY_VERIFIED" or x.get("verified")) else 0,
+                int(x.get("confirmations", 1) or 1),
+            ),
+            reverse=True,
+        )
+
         custom_items = [
             self._serialize_custom_manhole(cm, include_image=False)
             for cm in self.custom_manholes.values()
@@ -718,21 +1084,33 @@ class ManholeManager:
                     "street": self._street_pool[self._street_ids[idx]],
                 })
 
-        resolved_audits = [
-            {
-                "id": inc.get("id"),
-                "street": inc.get("street", "Urban Corridor"),
-                "notes": inc.get("notes", ""),
-                "resolution_notes": inc.get("resolution_notes", "Cleared"),
-                "resolved_at": inc.get("resolved_at", ""),
-                "before_photo_url": inc.get("before_photo_url", ""),
-                "after_photo_url": inc.get("after_photo_url", ""),
-                "before_meta": inc.get("before_meta", {}),
-                "after_meta": inc.get("after_meta", {}),
-            }
-            for inc in self.incidents.values()
-            if inc.get("status") == "RESOLVED" and (inc.get("before_photo_url") or inc.get("after_photo_url"))
-        ][-10:]
+        resolved_audits = []
+        for inc in self.incidents.values():
+            if inc.get("status") == "RESOLVED" and (inc.get("before_photo_url") or inc.get("after_photo_url")):
+                mh_id = inc.get("id")
+                r_lat = inc.get("lat")
+                r_lon = inc.get("lon")
+                if (r_lat is None or r_lon is None) and mh_id:
+                    c_info = self.get_manhole_coords(mh_id)
+                    if c_info:
+                        r_lat, r_lon = c_info[0], c_info[1]
+                resolved_audits.append({
+                    "id": mh_id,
+                    "lat": r_lat,
+                    "lon": r_lon,
+                    "street": inc.get("street", "Urban Corridor"),
+                    "notes": inc.get("notes", ""),
+                    "status": "RESOLVED",
+                    "community_status": "RESOLVED",
+                    "confirmations": int(inc.get("confirmations", 1) or 1),
+                    "resolution_notes": inc.get("resolution_notes", "Cleared"),
+                    "resolved_at": inc.get("resolved_at", ""),
+                    "before_photo_url": inc.get("before_photo_url", ""),
+                    "after_photo_url": inc.get("after_photo_url", ""),
+                    "before_meta": inc.get("before_meta", {}),
+                    "after_meta": inc.get("after_meta", {}),
+                })
+        resolved_audits = resolved_audits[-10:]
 
         return {
             "total_active_manholes": self._count - len(self.removed_manholes) + len(self.custom_manholes),

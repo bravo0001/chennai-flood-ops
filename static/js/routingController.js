@@ -100,6 +100,10 @@ export class RoutingController {
         ? 'Tap anywhere on the map to set your Start Location'
         : 'Tap anywhere on the map to set your Destination';
       this.pickBanner.hidden = false;
+      if (window.innerWidth <= 768) {
+        window.floodForgeMobileSheet?.set('collapsed');
+        this.onToast?.(this.pickBanner.textContent);
+      }
     } else {
       this.pickBanner.hidden = true;
     }
@@ -115,6 +119,9 @@ export class RoutingController {
     if (this.pickMode === 'start') this.setOrigin(lat, lon, label);
     else this.setDestination(lat, lon, label);
     this.togglePickMode(null);
+    if (window.innerWidth <= 768) {
+      window.floodForgeMobileSheet?.set('route');
+    }
     return true;
   }
 

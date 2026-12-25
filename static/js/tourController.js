@@ -55,6 +55,14 @@ export function initFloodForgeTour({
 
   function prepareForStepMeta(stepMeta) {
     if (!stepMeta) return;
+    if (window.innerWidth <= 768 && window.floodForgeMobileSheet) {
+      const sel = stepMeta.targetSelector || '';
+      if (sel.includes('routing')) window.floodForgeMobileSheet.set('route');
+      else if (sel.includes('timeline')) window.floodForgeMobileSheet.set('forecast');
+      else if (sel.includes('street-card')) window.floodForgeMobileSheet.set('telemetry');
+      else if (sel.includes('open-report')) window.floodForgeMobileSheet.set('location');
+      else window.floodForgeMobileSheet.set('collapsed');
+    }
     if (portal === 'admin' && stepMeta.adminTab) {
       const tabBtn = document.querySelector(`.tab-btn[data-tab="${stepMeta.adminTab}"]`);
       if (tabBtn && !tabBtn.classList.contains('active')) {
@@ -382,6 +390,10 @@ export function initFloodForgeTour({
       };
       window.addEventListener('ff:boot-ready', resume, { once: true });
       const t = setTimeout(resume, 4500);
+      return;
+    }
+
+    if (window.innerWidth <= 768) {
       return;
     }
 

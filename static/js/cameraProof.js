@@ -88,8 +88,12 @@
           audio: false,
         });
         if (videoEl) {
+          videoEl.setAttribute('playsinline', '');
+          videoEl.setAttribute('webkit-playsinline', '');
+          videoEl.muted = true;
           videoEl.srcObject = stream;
           videoEl.hidden = false;
+          await videoEl.play().catch(() => {});
         }
         if (statusEl) statusEl.textContent = 'Live camera ready — align drain in frame';
         return { stream, mode: 'live_camera' };
@@ -99,13 +103,17 @@
     }
 
     if (videoEl) videoEl.hidden = true;
-    if (statusEl) statusEl.textContent = 'Webcam denied/unavailable — tap below to capture via device camera';
+    if (statusEl) statusEl.textContent = 'Tap below to open your device camera and capture the drain';
 
     if (fallbackWrapEl) {
       fallbackWrapEl.hidden = false;
+      const label = document.createElement('label');
+      label.className = 'cam-fallback-btn';
+      label.textContent = '📷 Open Phone Camera';
       const inp = document.createElement('input');
       inp.type = 'file';
       inp.accept = 'image/*';
+      inp.capture = 'environment';
       inp.setAttribute('capture', 'environment');
       inp.className = 'cam-fallback-input';
       inp.addEventListener('change', () => {
@@ -119,7 +127,8 @@
         };
         reader.readAsDataURL(file);
       });
-      fallbackWrapEl.appendChild(inp);
+      label.appendChild(inp);
+      fallbackWrapEl.appendChild(label);
     }
 
     return { stream: null, mode: 'camera_capture' };

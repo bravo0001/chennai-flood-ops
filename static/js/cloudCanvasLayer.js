@@ -400,6 +400,9 @@
       const fv = this._nowcast.fused_vector || {};
       const windTxt = `${Math.round(Number(fv.speed_kmh ?? 0))} km/h ${fv.compass || ''}`.trim();
 
+      const compactMob = (typeof window !== 'undefined' && window.innerWidth <= 768);
+      const timeOnly = fetchedIst ? fetchedIst.split(',').pop().trim() : 'Live';
+
       if (zoom >= 15.0 && this._currentCells.length) {
         const center = this._map.getCenter();
         let overheadCell = null;
@@ -413,7 +416,9 @@
           }
         }
         if (overheadCell) {
-          this._deckHint.textContent = `Below cloud deck (${Math.round(overheadCell.altitude_hpa)} hPa) — Zoom out to view cloud cover`;
+          this._deckHint.textContent = compactMob
+            ? `Below cloud deck (${Math.round(overheadCell.altitude_hpa)} hPa)`
+            : `Below cloud deck (${Math.round(overheadCell.altitude_hpa)} hPa) — Zoom out to view cloud cover`;
           this._deckHint.style.display = 'block';
           this._deckHint.hidden = false;
           return;
@@ -421,10 +426,14 @@
       }
 
       if (!this._currentCells.length) {
-        this._deckHint.textContent = `Clear Sky • ${coverPct}% Cloud Cover · Updated ${fetchedIst || 'Live'} · Wind ${windTxt}`;
+        this._deckHint.textContent = compactMob
+          ? `Clear Sky · ${coverPct}% · ${windTxt}`
+          : `Clear Sky • ${coverPct}% Cloud Cover · Updated ${fetchedIst || 'Live'} · Wind ${windTxt}`;
       } else {
         const srcTag = (this._nowcast.sources?.open_meteo?.status === 'live') ? 'Live Grid' : 'Cached Grid';
-        this._deckHint.textContent = `${srcTag} · Updated ${fetchedIst || 'Live'} · Cloud Cover: ${coverPct}% · Wind: ${windTxt}`;
+        this._deckHint.textContent = compactMob
+          ? `${coverPct}% Clouds · ${windTxt} · ${timeOnly}`
+          : `${srcTag} · Updated ${fetchedIst || 'Live'} · Cloud Cover: ${coverPct}% · Wind: ${windTxt}`;
       }
       this._deckHint.style.display = 'block';
       this._deckHint.hidden = false;
@@ -449,7 +458,7 @@
 
       this._updateDeckHint(zoom);
 
-      if (altitudeAlpha <= 0.15) {
+      if (zoom > 12 || altitudeAlpha <= 0.15 || !this._currentCells.length) {
         this._hideTooltip();
       }
 
@@ -621,7 +630,7 @@
       }
       const zoom = this._map.getZoom();
       const altitudeAlpha = computeAltitudeAlpha(zoom);
-      if (altitudeAlpha <= 0.15 || !this._lastMousePt || !this._lastRenderScreenCells.length) {
+      if (zoom > 12 || altitudeAlpha <= 0.15 || !this._lastMousePt || !this._lastRenderScreenCells.length) {
         this._hideTooltip();
         return;
       }
