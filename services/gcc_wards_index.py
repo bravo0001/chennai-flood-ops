@@ -6,9 +6,6 @@ import os
 from typing import Any
 
 import numpy as np
-from shapely import points as shp_points
-from shapely.geometry import shape
-from shapely.strtree import STRtree
 
 WARDS_GEOJSON_PATH = os.path.join("data", "chennai_wards.geojson")
 WARD_ASSIGNMENTS_PATH = os.path.join("data", "ward_assignments.npz")
@@ -46,6 +43,10 @@ class GccWardsIndex:
         out_npz_path: str = WARD_ASSIGNMENTS_PATH,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Vectorized Shapely 2.x STRtree point-in-polygon assignment for roads & manholes."""
+        from shapely import points as shp_points
+        from shapely.geometry import shape
+        from shapely.strtree import STRtree
+
         with open(wards_geojson_path, "r", encoding="utf-8") as f:
             wdata = json.load(f)
 
@@ -102,21 +103,25 @@ class GccWardsIndex:
 
         need_build = True
         if os.path.exists(assignments_path):
-            if os.path.getmtime(assignments_path) >= os.path.getmtime(wards_geojson_path):
-                npz = np.load(assignments_path)
-                road_w = npz["road_ward_ids"]
-                mh_w = npz["manhole_ward_ids"]
-                if len(road_w) == road_spatial_index.count and len(mh_w) == manhole_mgr._count:
-                    need_build = False
+            npz = np.load(assignments_path)
+            road_w = npz["road_ward_ids"]
+            mh_w = npz["manhole_ward_ids"]
+            if len(road_w) == road_spatial_index.count and len(mh_w) == manhole_mgr._count:
+                need_build = False
 
         if need_build:
-            road_lats = np.asarray(road_spatial_index.mid_lats, dtype=np.float64)
-            road_lons = np.asarray(road_spatial_index.mid_lons, dtype=np.float64)
-            mh_lats = np.asarray(manhole_mgr._lats, dtype=np.float64)
-            mh_lons = np.asarray(manhole_mgr._lons, dtype=np.float64)
-            road_w, mh_w = cls.build_assignments_from_arrays(
-                wards_geojson_path, road_lats, road_lons, mh_lats, mh_lons, assignments_path
-            )
+            try:
+                road_lats = np.asarray(road_spatial_index.mid_lats, dtype=np.float64)
+                road_lons = np.asarray(road_spatial_index.mid_lons, dtype=np.float64)
+                mh_lats = np.asarray(manhole_mgr._lats, dtype=np.float64)
+                mh_lons = np.asarray(manhole_mgr._lons, dtype=np.float64)
+                road_w, mh_w = cls.build_assignments_from_arrays(
+                    wards_geojson_path, road_lats, road_lons, mh_lats, mh_lons, assignments_path
+                )
+            except Exception as exc:
+                print(f"Warning: GCC ward spatial join skipped ({exc}); using empty ward mapping.")
+                road_w = np.zeros(road_spatial_index.count, dtype=np.uint16)
+                mh_w = np.zeros(manhole_mgr._count, dtype=np.uint16)
 
         return cls(raw_bytes, wards_meta, road_w, mh_w)
 
