@@ -1,5 +1,5 @@
 import { RoleManager } from './roleManager.js?v=20261222a';
-import { MapController } from './mapController.js?v=20261224f';
+import { MapController } from './mapController.js?v=20261225b';
 import { TimelineController } from './timelineController.js?v=20261222a';
 import { RoutingController } from './routingController.js?v=20261224a';
 import { TelemetryDrawer } from './telemetryDrawer.js?v=20261224f';

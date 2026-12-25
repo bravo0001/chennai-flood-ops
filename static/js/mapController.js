@@ -1217,40 +1217,48 @@ export class MapController {
           return;
         }
         const statusBadge = isResolvedMode
-          ? `<span class="pin-pop-badge resolved">✅ RESOLVED</span>`
+          ? `<span class="pin-pop-badge resolved">✓ Resolved</span>`
           : (isVerified
-            ? `<span class="pin-pop-badge verified">✓ COMMUNITY VERIFIED (${confs})</span>`
-            : `<span class="pin-pop-badge pending">PENDING (${confs}/3)</span>`);
+            ? `<span class="pin-pop-badge verified">✓ Verified (${confs})</span>`
+            : `<span class="pin-pop-badge pending">Pending · ${confs}/3</span>`);
         const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-        const notesTxt = esc(mh.report_notes || mh.notes || mh.resolution_notes || 'Stormwater issue reported');
+        const rawNote = String(mh.report_notes || mh.notes || mh.resolution_notes || 'Stormwater blockage reported');
+        const tagMatch = rawNote.match(/^\[([^\]]+)\]\s*(.*)$/);
+        const issueCategory = tagMatch ? esc(tagMatch[1]) : (isResolvedMode ? 'Field Resolution' : 'Citizen Report');
+        const notesTxt = esc(tagMatch ? (tagMatch[2] || tagMatch[1]) : rawNote);
         const repCount = Number(mh.total_complaints || 1);
         const lastRaised = esc(mh.last_reported_at || mh.last_reported || 'Recent');
         const avgFix = mh.avg_resolution_hours != null ? `${mh.avg_resolution_hours} hrs` : 'Pending';
+        const toneCls = isResolvedMode ? 'is-resolved' : (isVerified ? 'is-verified' : 'is-pending');
         const letterBtn = isVerified && !isResolvedMode
           ? `<button type="button" class="pin-pop-btn pin-pop-letter" data-gcc-letter="${esc(mh.id)}">📄 Draft GCC Letter</button>`
           : '';
         const actionsHtml = isResolvedMode
-          ? `<div class="pin-pop-meta">${esc(mh.resolved_at || '')}</div>`
+          ? `<div class="pin-pop-meta">✓ Cleared ${esc(mh.resolved_at || '')}</div>`
           : `
             <div class="pin-pop-actions">
               <button type="button" class="pin-pop-btn pin-pop-confirm" data-confirm-mh="${esc(mh.id)}">👍 I See This Too (${confs})</button>
-              ${letterBtn}
               <button type="button" class="pin-pop-btn pin-pop-proof" data-report-mh="${esc(mh.id)}">📸 Add Proof</button>
+              ${letterBtn}
             </div>
           `;
         const histElId = `pop-hist-${String(mh.id).replace(/[^A-Za-z0-9_-]/g, '')}`;
         const html = `
-          <div class="pin-pop-card">
+          <div class="pin-pop-card ${toneCls}">
+            <div class="pin-pop-accent"></div>
             <div class="pin-pop-head">
-              <strong>${esc(mh.id)}</strong>
+              <span class="pin-pop-id mono">${esc(mh.id)}</span>
               ${statusBadge}
             </div>
-            <div class="pin-pop-street">${esc(mh.street || 'Chennai Corridor')}</div>
-            <div class="pin-pop-notes">${notesTxt}</div>
-            <div class="pin-history-summary" id="${histElId}-sum">
-              <span>Reported <b>${repCount}</b> time${repCount === 1 ? '' : 's'}</span> ·
-              <span>Last raised: <b>${lastRaised}</b></span> ·
-              <span>Avg fix time: <b>${avgFix}</b></span>
+            <div class="pin-pop-street">${esc(mh.street || 'Chennai Street Drain')}</div>
+            <div class="pin-pop-note-box">
+              <span class="pin-pop-note-lbl">${issueCategory}</span>
+              <p class="pin-pop-notes">${notesTxt}</p>
+            </div>
+            <div class="pin-history-grid" id="${histElId}-sum">
+              <div class="pin-kpi"><span>Reports</span><b>${repCount}×</b></div>
+              <div class="pin-kpi"><span>Last Raised</span><b>${lastRaised}</b></div>
+              <div class="pin-kpi"><span>Avg Fix</span><b>${avgFix}</b></div>
             </div>
             <details class="pin-history-details">
               <summary>Complaint History Timeline</summary>
@@ -1259,7 +1267,7 @@ export class MapController {
             ${actionsHtml}
           </div>
         `;
-        bm.bindPopup(html, { maxWidth: 295 }).openPopup();
+        bm.bindPopup(html, { maxWidth: 316, minWidth: 272, className: 'ff-leaflet-popup' }).openPopup();
 
         fetch(`/api/manholes/${encodeURIComponent(mh.id)}/history`)
           .then(r => (r.ok ? r.json() : null))
@@ -1271,13 +1279,13 @@ export class MapController {
               const tc = Number(h.total_complaints || 0);
               const lr = esc(h.last_reported_at || 'N/A');
               const af = h.avg_resolution_hours != null ? `${h.avg_resolution_hours} hrs` : 'Pending';
-              sumEl.innerHTML = `<span>Reported <b>${tc}</b> time${tc === 1 ? '' : 's'}</span> · <span>Last raised: <b>${lr}</b></span> · <span>Avg fix time: <b>${af}</b></span>`;
+              sumEl.innerHTML = `<div class="pin-kpi"><span>Reports</span><b>${tc}×</b></div><div class="pin-kpi"><span>Last Raised</span><b>${lr}</b></div><div class="pin-kpi"><span>Avg Fix</span><b>${af}</b></div>`;
             }
             if (listEl) {
               const evs = h.history || [];
               listEl.innerHTML = evs.length
                 ? evs.slice().reverse().slice(0, 8).map(ev =>
-                  `<div class="pin-hist-ev"><b>${esc(ev.event_type)}</b> · ${esc(ev.timestamp)}${ev.notes ? `<br><span>${esc(ev.notes)}</span>` : ''}</div>`
+                  `<div class="pin-hist-ev"><span class="pin-hist-tag">${esc(ev.event_type)}</span> <small>${esc(ev.timestamp)}</small>${ev.notes ? `<p>${esc(ev.notes)}</p>` : ''}</div>`
                 ).join('')
                 : '<span>No past events logged.</span>';
             }
