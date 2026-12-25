@@ -8,8 +8,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/research.css?v=20261224b" />
-  <link rel="stylesheet" href="/shared-nav.css?v=20261224a" />
+  <link rel="stylesheet" href="/research.css?v=20261225a" />
+  <link rel="stylesheet" href="/shared-nav.css?v=20261224g" />
 </head>
 <body class="ff-research-body">
   <!-- Unified Branded Loading Screen -->
@@ -138,9 +138,9 @@
         <div class="sci-slider-box">
           <div class="sci-slider-top">
             <span>Rain Intensity</span>
-            <strong id="rs-rain-val" class="mono">25 mm/hr</strong>
+            <strong id="rs-rain-val" class="mono">0 mm/hr</strong>
           </div>
-          <input id="rs-rain-slider" type="range" min="0" max="150" step="5" value="25" />
+          <input id="rs-rain-slider" type="range" min="0" max="150" step="0.1" value="0" />
         </div>
 
         <div class="sci-slider-box">
@@ -159,12 +159,22 @@
           <input id="rs-silt-slider" type="range" min="0" max="90" step="5" value="50" />
         </div>
 
-        <button id="rs-run-btn" class="sci-btn sci-btn-primary" type="button">Run Model</button>
+        <label class="sci-sync-toggle" title="Sync all research graphs to live real-time Chennai weather conditions">
+          <input id="rs-sync-live" type="checkbox" checked />
+          <span>Sync Real-Time Chennai</span>
+        </label>
+        <button id="rs-sync-btn" class="sci-btn sci-btn-live" type="button" title="Refresh using live real-time Chennai conditions">
+          ↻ Sync Live
+        </button>
+        <button id="rs-run-btn" class="sci-btn sci-btn-primary" type="button" title="Run custom what-if storm simulation">
+          Run Simulation
+        </button>
       </div>
 
       <!-- Telemetry Status & Proportional Trafficability Strip -->
       <div class="sci-telemetry-strip">
         <div class="sci-status-left">
+          <span id="rs-mode-pill" class="sci-mode-pill is-live">● REAL-TIME CHENNAI</span>
           <span id="rs-status-badge" class="sci-pill">Syncing...</span>
           <span id="rs-source-meta" class="sci-meta mono">--</span>
         </div>
@@ -326,6 +336,6 @@
     </section>
   </main>
 
-  <script src="/research.js?v=20261222d"></script>
+  <script src="/research.js?v=20261225a"></script>
 </body>
 </html>

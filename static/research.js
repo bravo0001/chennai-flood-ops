@@ -8,6 +8,7 @@
   let meteoMode = '48h';
   let activeEqTab = 'hydro';
   let animPhase = 0;
+  let syncLive = true;
 
   const el = (id) => document.getElementById(id);
   const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -55,9 +56,20 @@
   }
 
   function syncSliderLabels() {
-    el('rs-rain-val').textContent = `${el('rs-rain-slider').value} mm/hr`;
+    const r = Number(el('rs-rain-slider').value);
+    el('rs-rain-val').textContent = `${Number.isInteger(r) ? r : r.toFixed(1)} mm/hr`;
     el('rs-duration-val').textContent = `${el('rs-duration-slider').value} min`;
     el('rs-silt-val').textContent = `${el('rs-silt-slider').value}%`;
+  }
+
+  function syncModeUi() {
+    const chk = el('rs-sync-live');
+    if (chk) chk.checked = syncLive;
+    const pill = el('rs-mode-pill');
+    if (pill) {
+      pill.className = `sci-mode-pill ${syncLive ? 'is-live' : 'is-sim'}`;
+      pill.textContent = syncLive ? '● REAL-TIME CHENNAI' : '⚙ SIMULATION MODE';
+    }
   }
 
   function drawPill(ctx, text, cx, cy, bg, border, fg, font) {
@@ -1098,7 +1110,14 @@
       badge.textContent = `PASSABLE • ${floodedPct}% Flooded`;
     }
 
-    el('rs-source-meta').textContent = `${nc.data_source || 'Live'} • RMC ${nc.imd_warning || 'GREEN'} • ${hist.fetched_at_ist || '--'}`;
+    el('rs-source-meta').textContent = `${nc.data_source || 'Live'} • Live Rain ${fmt(nc.live_rain_mm_hr, 1)} mm/hr • RMC ${nc.imd_warning || 'GREEN'} • ${hist.fetched_at_ist || '--'}`;
+
+    if (syncLive && nc.live_rain_mm_hr !== undefined && nc.live_rain_mm_hr !== null) {
+      const liveR = Math.min(150, Math.max(0, Number(nc.live_rain_mm_hr) || 0));
+      el('rs-rain-slider').value = String(liveR);
+      syncSliderLabels();
+    }
+    syncModeUi();
 
     // Trafficability bar
     const total = Math.max(1, td.corridors_count || 1);
@@ -1181,7 +1200,7 @@
     const siltPct = Number(el('rs-silt-slider').value);
     const drain_factor = Math.max(0.08, Math.min(1.0, +(1.0 - siltPct / 100.0).toFixed(2)));
 
-    const url = `/api/research/area-brief?lat=${lat}&lon=${lon}&radius_m=${radius_m}&rain_intensity=${rain_intensity}&duration_min=${duration_min}&drain_factor=${drain_factor}`;
+    const url = `/api/research/area-brief?lat=${lat}&lon=${lon}&radius_m=${radius_m}&rain_intensity=${rain_intensity}&duration_min=${duration_min}&drain_factor=${drain_factor}&sync_live=${syncLive ? 'true' : 'false'}`;
     try {
       const res = await fetch(url, { signal: activeController.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -1213,11 +1232,30 @@
       }
     });
 
-    ['rs-rain-slider', 'rs-duration-slider', 'rs-silt-slider'].forEach((id) => {
+    el('rs-rain-slider').addEventListener('input', () => {
+      syncLive = false;
+      syncModeUi();
+      scheduleFetch();
+    });
+    ['rs-duration-slider', 'rs-silt-slider'].forEach((id) => {
       el(id).addEventListener('input', scheduleFetch);
     });
     el('rs-radius-select').addEventListener('change', fetchResearchBrief);
-    el('rs-run-btn').addEventListener('click', fetchResearchBrief);
+    el('rs-sync-live')?.addEventListener('change', (e) => {
+      syncLive = Boolean(e.target.checked);
+      syncModeUi();
+      fetchResearchBrief();
+    });
+    el('rs-sync-btn')?.addEventListener('click', () => {
+      syncLive = true;
+      syncModeUi();
+      fetchResearchBrief();
+    });
+    el('rs-run-btn').addEventListener('click', () => {
+      syncLive = false;
+      syncModeUi();
+      fetchResearchBrief();
+    });
 
     el('tab-meteo-48h').addEventListener('click', () => {
       meteoMode = '48h';
@@ -1254,6 +1292,8 @@
       const sVal = Math.round((((pad.top + ph - my) / ph) * 90) / 5) * 5;
       el('rs-rain-slider').value = String(Math.min(150, Math.max(0, rVal)));
       el('rs-silt-slider').value = String(Math.min(90, Math.max(0, sVal)));
+      syncLive = false;
+      syncModeUi();
       scheduleFetch();
     });
 
@@ -1284,9 +1324,17 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     initTheme();
+    syncLive = Boolean(el('rs-sync-live')?.checked ?? true);
+    syncModeUi();
     syncSliderLabels();
     bindEvents();
     fetchResearchBrief();
     startLoop();
+  });
+
+  window.addEventListener('message', (ev) => {
+    if (ev.data && ev.data.type === 'ff-theme') {
+      applyTheme(ev.data.theme);
+    }
   });
 })();

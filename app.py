@@ -915,6 +915,7 @@ async def get_research_area_brief(
     rain_intensity: float = 25.0,
     duration_min: float = 60.0,
     drain_factor: float = 0.5,
+    sync_live: bool = False,
 ):
     return await build_area_research_brief(
         lat=lat,
@@ -928,6 +929,7 @@ async def get_research_area_brief(
         spatial_index=spatial_index,
         manhole_mgr=manhole_mgr,
         nowcast_orchestrator=nowcast_orchestrator,
+        sync_live=sync_live,
     )
 
 

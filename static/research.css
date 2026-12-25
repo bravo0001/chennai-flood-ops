@@ -155,6 +155,65 @@ body {
   color: #FFFFFF;
 }
 
+.sci-sync-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.sci-sync-toggle input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--emerald);
+  cursor: pointer;
+  margin: 0;
+}
+
+.sci-btn-live {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.sci-btn-live:hover {
+  background: var(--emerald);
+  border-color: var(--emerald);
+  color: #FFFFFF;
+}
+
+.sci-mode-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.sci-mode-pill.is-live {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.sci-mode-pill.is-sim {
+  background: var(--cobalt-soft);
+  color: var(--cobalt);
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
 .sci-icon-btn {
   width: 32px;
   height: 32px;

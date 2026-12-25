@@ -174,7 +174,18 @@ async def build_area_research_brief(
     spatial_index: Any,
     manhole_mgr: Any,
     nowcast_orchestrator: Any,
+    sync_live: bool = False,
 ) -> dict[str, Any]:
+    nowcast = await nowcast_orchestrator.get_nowcast(lat=lat, lon=lon)
+    nc_summary = nowcast.get("summary") or {}
+    live_rain_mm_hr = round(
+        float(nc_summary.get("current_rain_mm_hr", nc_summary.get("peak_rain_mm_hr", 0.0)) or 0.0),
+        2,
+    )
+    live_peak_mm_hr = round(float(nc_summary.get("peak_rain_mm_hr", live_rain_mm_hr) or 0.0), 2)
+    if sync_live:
+        rain_intensity = live_rain_mm_hr
+
     radius_clamped = min(max(radius_m, 500.0), 6000.0)
     local_fids = hydraulics_index.find_roads_near(lat, lon, radius_m=radius_clamped)
     if not local_fids:
@@ -361,7 +372,6 @@ async def build_area_research_brief(
                 }
             )
 
-    nowcast = await nowcast_orchestrator.get_nowcast(lat=lat, lon=lon)
     history = await fetch_past_and_outlook(lat, lon)
 
     # 0..180m coupled comparison: Live Weather vs. Active Scenario progression
@@ -458,6 +468,8 @@ async def build_area_research_brief(
         },
         "presets": LOCALITY_PRESETS,
         "parameters": {
+            "mode": "realtime" if sync_live else "simulation",
+            "sync_live": bool(sync_live),
             "rain_intensity": rain_intensity,
             "duration_min": duration_min,
             "drain_factor": drain_factor,
@@ -517,6 +529,8 @@ async def build_area_research_brief(
         "nowcast_meta": {
             "data_source": nowcast.get("data_source"),
             "fetched_at_ist": nowcast.get("fetched_at_ist"),
+            "live_rain_mm_hr": live_rain_mm_hr,
+            "live_peak_mm_hr": live_peak_mm_hr,
             "cloud_cover_pct": nowcast.get("cloud_cover_pct"),
             "cloud_layers": om_src.get("cloud_cover_pct") or {},
             "steering_winds": om_src.get("steering_winds_ms") or {},

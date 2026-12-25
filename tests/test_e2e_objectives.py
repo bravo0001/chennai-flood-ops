@@ -848,3 +848,32 @@ def test_manhole_complaint_history_and_resolution_avg():
         if rewards_snap is not None:
             rewards_path.write_bytes(rewards_snap)
             flood_app.rewards_store._load_or_seed()
+
+
+def test_research_realtime_sync_and_simulation_modes():
+    """Verify Research Lab /api/research/area-brief supports both live Chennai sync and custom simulation."""
+    r_live = client.get(
+        "/api/research/area-brief",
+        params={"lat": 13.0418, "lon": 80.2341, "rain_intensity": 95, "sync_live": "true"},
+    )
+    assert r_live.status_code == 200
+    d_live = r_live.json()
+    assert d_live["parameters"]["mode"] == "realtime"
+    assert d_live["parameters"]["sync_live"] is True
+    assert d_live["parameters"]["rain_intensity"] == d_live["nowcast_meta"]["live_rain_mm_hr"]
+
+    r_sim = client.get(
+        "/api/research/area-brief",
+        params={"lat": 13.0418, "lon": 80.2341, "rain_intensity": 95, "drain_factor": 0.2, "sync_live": "false"},
+    )
+    assert r_sim.status_code == 200
+    d_sim = r_sim.json()
+    assert d_sim["parameters"]["mode"] == "simulation"
+    assert d_sim["parameters"]["sync_live"] is False
+    assert d_sim["parameters"]["rain_intensity"] == 95.0
+    assert d_sim["impact"]["flooded_roads"] > 0
+
+    research_html = Path("static/research.html").read_text(encoding="utf-8")
+    assert 'id="rs-sync-live"' in research_html
+    assert 'id="rs-sync-btn"' in research_html
+    assert 'id="rs-mode-pill"' in research_html
